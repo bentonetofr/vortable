@@ -19,6 +19,7 @@ import {
 } from './catalog'
 import { ANIMS, FRAME, composeAll, composeFrame, type AnimName } from './compose'
 import { newCharacter, type CharacterStorage } from './storage'
+import { isStreakItem } from './streak'
 import { characterFileName, downloadText, exportCharacters, parseCharacterFile, pickTextFile } from './transfer'
 import { HEIGHTS, type Appearance, type AppearanceItem, type BodyType, type CharacterSave } from '../types'
 
@@ -312,7 +313,7 @@ export class CreatorUI {
   private renderRows() {
     const keep = this.rowsEl.scrollTop
     const rows: Node[] = []
-    if (this.group === 'Corpo') rows.push(this.bodyRow(), ...this.shapeRows(), this.heightRow(), this.skinRow())
+    if (this.group === 'Corpo') rows.push(this.bodyRow(), ...this.shapeRows(), this.heightRow(), this.poseRow(), this.skinRow())
     for (const s of this.slotsOfGroup()) rows.push(this.slotRow(s))
     this.rowsEl.replaceChildren(...rows)
     this.rowsEl.scrollTop = keep
@@ -385,6 +386,14 @@ export class CreatorUI {
         this.arrow(1, () => step(1)),
       ),
     )
+  }
+
+  /** Pose: em pé ou sentado no chão (pra quem não anda). */
+  private poseRow() {
+    return this.choiceRow('Pose', ['Em pé', 'Sentado'], this.appearance.pose === 'sitting' ? 1 : 0, (i) => this.update((x) => {
+      if (i === 1) x.pose = 'sitting'
+      else delete x.pose
+    }))
   }
 
   private skinRow() {
@@ -496,6 +505,15 @@ export class CreatorUI {
       : { id, ...(item.variants ? { variant: item.variants[0] } : {}), colors: this.carryColors(slot, item) }
     try {
       const ctx = canvas.getContext('2d')!
+      // mecha: o cabelo atual (ou um padrão) com a mecha, de perto
+      if (isStreakItem(id)) {
+        const hair = a.slots.hair ?? { id: this.data.catalog.items.find((i) => i.slot === 'hair' && i.bodies.includes(a.body))?.id ?? '', colors: { color: 'redhead' } }
+        const face = await composeFrame(this.opts.assetBase, { ...a, slots: { ...pickSlots(a, ['body', 'head']), hair, [slot]: chosen } })
+        ctx.clearRect(0, 0, FRAME, FRAME)
+        ctx.imageSmoothingEnabled = false
+        ctx.drawImage(face, 12, 4, 40, 40, 0, 0, FRAME, FRAME)
+        return
+      }
       // peças do rosto desenhadas por código: miniatura do rosto de perto (cabeça + a peça, sem cabelo)
       if (item.proc) {
         const face = await composeFrame(this.opts.assetBase, { ...a, slots: { ...pickSlots(a, ['body', 'head']), [slot]: chosen } })

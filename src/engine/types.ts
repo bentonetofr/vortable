@@ -243,6 +243,8 @@ export interface Appearance {
   height?: number
   /** Porte: peito e bunda (só corpo feminino) e peso, cada um -1 (menor), 0 (normal) ou 1 (maior). */
   shape?: { bust?: number; hips?: number; weight?: number }
+  /** Pose: 'sitting' = sentado no chão (quem não anda: o desenho em pé vira sentado em todas as animações). Sem ela, em pé. */
+  pose?: 'sitting'
 }
 
 /** Um personagem salvo. */

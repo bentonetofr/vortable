@@ -9,6 +9,8 @@ import Phaser from 'phaser'
 import { layerDir, loadCharacterData, type CharItem, type CharacterData } from './catalog'
 import { PROC_DEFS, paintProc, type ProcDef } from './proc'
 import { reshapeSheet } from './reshape'
+import { sitSheet } from './pose'
+import { applyStreak, streakSpec, STREAK_SLOT } from './streak'
 import type { Appearance, AppearanceItem, Dir } from '../types'
 
 export const FRAME = 64
@@ -110,6 +112,8 @@ interface PlacedLayer {
   proc?: { def: ProcDef; color?: string }
   /** Versão masculina da mesma camada: vale nas linhas do tronco "liso" (sem peito e/ou sem bunda). */
   alt?: string
+  /** Cabelo com mecha: as cores trocadas na mecha e a região dela (streak.ts). */
+  streak?: { map: Map<number, number>; def: NonNullable<ReturnType<typeof streakSpec>> }
 }
 
 /** Peças do tronco e da cintura pra baixo que trocam pela versão masculina quando o corpo feminino é "liso". */
@@ -141,19 +145,34 @@ function layersOf(data: CharacterData, assetBase: string, a: Appearance, anim: A
     const has = item.anims.includes(anim)
     const file = has ? anim : 'walk'
     const map = colorMap(data, item, chosen, a.skin)
+    // cabelo com mecha: o mesmo cabelo na cor da mecha (a região é trocada depois)
+    const sk = slot === 'hair' && !only ? a.slots[STREAK_SLOT] : undefined
+    const streakDef = streakSpec(sk?.id)
+    const streak = streakDef && sk?.colors?.color
+      ? { map: colorMap(data, item, { ...chosen, colors: Object.fromEntries((item.colors ?? []).filter((c) => c.material === 'hair').map((c) => [c.key, sk.colors!.color])) }, a.skin), def: streakDef }
+      : undefined
     for (const layer of item.layers) {
       const dir = layerDir(layer, a.body)
       const rel = chosen.variant ? `${dir}${file}/${chosen.variant}.png` : `${dir}${file}.png`
       const altDir = flat && FLAT_SLOTS.has(slot) && a.body === 'female' ? layer.paths.male : undefined
       const alt = altDir ? assetBase + data.catalog.sheets + (chosen.variant ? `${altDir}${file}/${chosen.variant}.png` : `${altDir}${file}.png`) : undefined
-      out.push({ z: layer.z, order: order++, url: assetBase + data.catalog.sheets + rel, fallback: !has, map, slot, ...(alt ? { alt } : {}) })
+      out.push({ z: layer.z, order: order++, url: assetBase + data.catalog.sheets + rel, fallback: !has, map, slot, ...(alt ? { alt } : {}), ...(streak ? { streak } : {}) })
     }
   }
   return out.sort((x, y) => x.z - y.z || x.order - y.order)
 }
 
-/** Folha de uma animação com a aparência inteira (ou só de um espaço, pras miniaturas). */
+/**
+ * Folha de uma animação com a aparência inteira (ou só de um espaço, pras miniaturas).
+ * Sentado (`pose`): o desenho em pé é rearranjado (pose.ts); as pernas vêm do quadro parado.
+ */
 export async function composeAnim(assetBase: string, a: Appearance, anim: AnimName, only?: string) {
+  const out = await composeStanding(assetBase, a, anim, only)
+  if (a.pose === 'sitting' && !only) sitSheet(out, anim === 'idle' ? out : await composeStanding(assetBase, a, 'idle'), ANIMS[anim].frames)
+  return out
+}
+
+async function composeStanding(assetBase: string, a: Appearance, anim: AnimName, only?: string) {
   const data = await loadCharacterData(assetBase)
   const { frames } = ANIMS[anim]
   const out = document.createElement('canvas')
@@ -185,6 +204,16 @@ export async function composeAnim(assetBase: string, a: Appearance, anim: AnimNa
     const src = l.fallback ? fromWalk(img, anim) : img
     sheet.getContext('2d', { willReadFrequently: true })!.drawImage(src, 0, 0)
     recolor(sheet, l.map)
+    if (l.streak && headData) {
+      const tint = document.createElement('canvas')
+      tint.width = out.width
+      tint.height = out.height
+      tint.getContext('2d', { willReadFrequently: true })!.drawImage(src, 0, 0)
+      recolor(tint, l.streak.map)
+      const spots: { dx: number; dy: number; hx: number; hy: number; row: number }[] = []
+      for (let row = 0; row < 4; row++) for (let col = 0; col < frames; col++) spots.push({ dx: col * FRAME, dy: row * FRAME, hx: col * FRAME, hy: row * FRAME, row })
+      applyStreak(sheet, tint, headData, spots, l.streak.def)
+    }
     const altImg = alts[i]
     if (altImg && ranges.length) {
       // as linhas do tronco liso vêm da versão masculina; o resto, da feminina
@@ -231,6 +260,13 @@ export async function composeFrame(assetBase: string, a: Appearance, row = 2, co
     const tctx = tile.getContext('2d', { willReadFrequently: true })!
     tctx.drawImage(img, col * FRAME, row * FRAME, FRAME, FRAME, 0, 0, FRAME, FRAME)
     recolor(tile, l.map)
+    if (l.streak && headTile) {
+      const tint = document.createElement('canvas')
+      tint.width = tint.height = FRAME
+      tint.getContext('2d', { willReadFrequently: true })!.drawImage(img, col * FRAME, row * FRAME, FRAME, FRAME, 0, 0, FRAME, FRAME)
+      recolor(tint, l.streak.map)
+      applyStreak(tile, tint, headTile, [{ dx: 0, dy: 0, hx: 0, hy: 0, row }], l.streak.def)
+    }
     octx.drawImage(tile, 0, 0)
     if (l.slot === 'head') headTile = tctx.getImageData(0, 0, FRAME, FRAME)
   })

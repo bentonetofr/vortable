@@ -5,6 +5,7 @@
 // ────────────────────────────────────────────────────────
 
 import { PROC_SLOTS, procItems, procPalettes } from './proc'
+import { STREAK_SLOTS, streakItems } from './streak'
 import { HEIGHTS, type Appearance, type AppearanceItem, type BodyType } from '../types'
 
 export interface CharLayer {
@@ -74,8 +75,8 @@ export function loadCharacterData(assetBase: string): Promise<CharacterData> {
         fetchJson<CharPalettes>(assetBase + 'character/palettes.json'),
       ])
       // peças desenhadas por código entram junto com as do LPC
-      catalog.slots = [...catalog.slots, ...PROC_SLOTS]
-      catalog.items = [...catalog.items, ...procItems()]
+      catalog.slots = [...catalog.slots, ...PROC_SLOTS, ...STREAK_SLOTS]
+      catalog.items = [...catalog.items, ...procItems(), ...streakItems()]
       Object.assign(palettes, procPalettes())
       return { catalog, palettes, byId: new Map(catalog.items.map((i) => [i.id, i])) }
     })()
@@ -220,7 +221,7 @@ export function normalizeAppearance(data: CharacterData, a: Appearance): Appeara
   const hips = a.body === 'female' ? lv(a.shape?.hips, -2) : 0
   const weight = a.body === 'muscular' ? 0 : lv(a.shape?.weight)
   const shape = bust || hips || weight ? { ...(bust ? { bust } : {}), ...(hips ? { hips } : {}), ...(weight ? { weight } : {}) } : undefined
-  return { version: 2, body: a.body, skin, slots, ...(height ? { height } : {}), ...(shape ? { shape } : {}) }
+  return { version: 2, body: a.body, skin, slots, ...(height ? { height } : {}), ...(shape ? { shape } : {}), ...(a.pose === 'sitting' ? { pose: 'sitting' as const } : {}) }
 }
 
 /** A cabeça que vale (a escolhida, já conferida) — as expressões olham pra ela. */
