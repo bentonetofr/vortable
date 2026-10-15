@@ -185,18 +185,17 @@
 .cp-btn.cp-x { padding: 0 11px; }
 
 /* abas */
-.cp-tabs { display: flex; overflow-x: auto; border-top: 1px solid var(--cp-line); border-bottom: 1px solid var(--cp-line2); scrollbar-width: none; }
-.cp-tabs::-webkit-scrollbar { display: none; }
+.cp-tabs { display: flex; flex-wrap: wrap; border-top: 1px solid var(--cp-line); border-bottom: 1px solid var(--cp-line2); }
 .cp-tab {
-  flex: 1 0 auto;
-  padding: 13px 12px;
+  flex: 1 1 auto;
+  padding: 11px 10px;
   background: transparent;
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--cp-dim);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   white-space: nowrap;
   transition: color 120ms, background 120ms;
