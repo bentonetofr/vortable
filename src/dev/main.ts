@@ -1,6 +1,6 @@
 // Harness de desenvolvimento: roda o Vortable sozinho, sem o Vorterium.
 //   /              → editor de zonas
-//   /?personagem   → criador de personagem
+//   /?personagem   → criador de personagem (&ambientacao=medieval|modern filtra as peças)
 //   /?jogar        → só o jogo, começando na zona inicial do mundo
 //   /?assistir&rede → câmera do mestre (sem boneco) vendo quem está na rede
 //   /?jogar&rede   → o jogo com rede de teste: abra em duas abas e elas se veem
@@ -59,7 +59,8 @@ let vortable: ReturnType<typeof mountVortable> | undefined
 
 if (params.has('personagem')) {
   hud.hidden = true
-  mountCharacterCreator(app, { assetBase, storage: characters, back: { label: 'Voltar ao editor', onClick: () => go('') } })
+  const setting = params.get('ambientacao')
+  mountCharacterCreator(app, { assetBase, storage: characters, setting: setting === 'medieval' || setting === 'modern' ? setting : undefined, back: { label: 'Voltar ao editor', onClick: () => go('') } })
 } else {
   const watching = params.has('assistir')
   const play = params.has('jogar') || watching

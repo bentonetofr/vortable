@@ -19,6 +19,7 @@ import {
 } from './catalog'
 import { ANIMS, FRAME, composeAll, composeFrame, type AnimName } from './compose'
 import { newCharacter, type CharacterStorage } from './storage'
+import { restrictData, type CharacterSetting } from './setting'
 import { isStreakItem } from './streak'
 import { characterFileName, downloadText, exportCharacters, parseCharacterFile, pickTextFile } from './transfer'
 import { HEIGHTS, type Appearance, type AppearanceItem, type BodyType, type CharacterSave } from '../types'
@@ -38,6 +39,12 @@ export interface CreatorOptions {
   /** Nome do personagem novo (padrão: "Novo personagem"). */
   initialName?: string
   saveLabel?: string
+  /**
+   * Ambientação da campanha: 'medieval' só oferece peças de fantasia/Idade Média (sem armas de fogo nem roupa de hoje),
+   * 'modern' tira armadura, elmos, magia e raças de fantasia. Sem isto, oferece tudo. O que o personagem aberto tem
+   * de fora da ambientação sai ao abrir.
+   */
+  setting?: CharacterSetting
   /** Salvar também põe o boneco em uso (padrão: sim). O mestre cria NPCs sem tomar o lugar do dele. */
   activateOnSave?: boolean
   onSaved?: (c: CharacterSave) => void
@@ -209,7 +216,7 @@ export class CreatorUI {
 
   private async init() {
     try {
-      this.data = await loadCharacterData(this.opts.assetBase)
+      this.data = restrictData(await loadCharacterData(this.opts.assetBase), this.opts.setting)
     } catch (err) {
       this.loading?.remove()
       this.statusEl.textContent = `Não deu pra carregar o catálogo de personagem: ${(err as Error).message}`

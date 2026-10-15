@@ -25,6 +25,7 @@ import type { Surface } from './audio/steps'
 import { NetHub, type LiveSound, type NetLink } from './net/hub'
 
 import { CreatorUI } from './character/CreatorUI'
+import type { CharacterSetting } from './character/setting'
 import { LocalCharacterStorage, type CharacterStorage } from './character/storage'
 
 export * from './types'
@@ -33,6 +34,7 @@ export * from './character/storage'
 export * from './character/transfer'
 export { TERRAINS } from './assets/terrains'
 export { composeFrame as characterFrame } from './character/compose'
+export type { CharacterSetting } from './character/setting'
 export { defaultAppearance, randomAppearance, loadCharacterData, normalizeAppearance } from './character/catalog'
 
 export { parseNet, REACTIONS } from './net/hub'
@@ -448,6 +450,8 @@ export interface CreatorMountOptions {
   name?: string
   saveLabel?: string
   activateOnSave?: boolean
+  /** Ambientação da campanha: só oferece as peças que combinam. Ver CreatorOptions. */
+  setting?: CharacterSetting
   onSaved?: (c: CharacterSave) => void
 }
 
@@ -462,6 +466,7 @@ export function mountCharacterCreator(parent: HTMLElement, opts: CreatorMountOpt
     initialName: opts.name,
     saveLabel: opts.saveLabel,
     activateOnSave: opts.activateOnSave,
+    setting: opts.setting,
     onSaved: opts.onSaved,
   })
   return { destroy: () => ui.destroy() }
