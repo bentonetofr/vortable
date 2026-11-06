@@ -161,6 +161,16 @@ export interface VortableHandle {
   /** O nome do jogador mudou (NetLink.name): os outros passam a ver o nome novo. */
   rename(): void
   setAppearance(appearance: Appearance): Promise<void>
+  /**
+   * Câmera de conversa: se abre sobre os personagens em cena (ids de jogador ou de NPC) e fica com o cenário vivo
+   * atrás. null volta à câmera normal. Vale no jogo e na câmera do mestre/espectador.
+   */
+  cinema(ids: string[] | null): void
+  /**
+   * O retrato de um personagem (jogador ou NPC desta zona): o desenho dele parado, de frente, ampliado e
+   * suavizado (256×256), pra interface da conversa. null se ele não está à vista.
+   */
+  portrait(id: string): HTMLCanvasElement | null
   /** Trava o teclado do boneco (o mestre cobriu a tela com uma cena). */
   setInputLocked(locked: boolean): void
   destroy(): void
@@ -174,6 +184,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
   let appearance = opts.appearance
 
   let inputLocked = false
+  let cinemaIds: string[] | null = null
   /** Câmera do mestre: o "Ouvir" está ligado? (vale nas trocas de zona) */
   let watchListening = true
   const hub = opts.net ? new NetHub(opts.net) : undefined
@@ -192,6 +203,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     onZone: (z) => { ui?.showTestZone(z.name); opts.onZone?.(z) },
     onClock: (hour) => ui?.showTestClock(hour),
     inputLocked: () => inputLocked,
+    cinemaId: () => cinemaIds,
     hub,
     watch: mode === 'watch',
     listen: opts.listen,
@@ -420,6 +432,13 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     },
     rename() {
       hub?.rename()
+    },
+    cinema(ids) {
+      cinemaIds = ids
+      if (game.scene.isActive('world')) (game.scene.getScene('world') as WorldScene).cinema(ids)
+    },
+    portrait(id) {
+      return game.scene.isActive('world') ? (game.scene.getScene('world') as WorldScene).portrait(id) : null
     },
     setInputLocked(locked) {
       inputLocked = locked

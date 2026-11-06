@@ -7,13 +7,14 @@
 // ────────────────────────────────────────────────────────
 
 import Phaser from 'phaser'
-import { buildCharacter } from '../character/compose'
+import { FRAME, buildCharacter } from '../character/compose'
 import { Ground, solidTerrainRects } from '../world/ground'
 import { Occluders, addObjectSolids, createObjectSprite } from '../world/objects'
 import { FenceLayer, fenceSolids } from '../world/fences'
 import { Player, isTyping } from '../world/Player'
 import { Remotes } from '../net/remotes'
 import { NPC_PEER, type NpcForm } from '../net/hub'
+import { CINEMA_WIDE, HI_SCALE, baseKey, hiResFront } from '../world/cinema'
 import { RAT_KEY, buildRat } from '../character/rat'
 import { NpcLayer } from '../world/npcs'
 import type { NetHub } from '../net/hub'
@@ -40,6 +41,8 @@ export interface WorldSceneData {
   sky?: WorldSky
   /** O teclado do boneco está travado agora? (lido ao abrir a cena e a cada zona nova) */
   inputLocked?: () => boolean
+  /** Câmera de conversa: os ids de quem está em cena agora (null = ninguém). Lido ao abrir a cena e a cada zona nova. */
+  cinemaId?: () => string[] | null
   /** Rede: os outros jogadores (sem isto, o jogo é solo). */
   hub?: NetHub
   /** Aparece neste ponto (teletransporte do mestre), no lugar da saída ou do início. */
@@ -116,6 +119,8 @@ export class WorldScene extends Phaser.Scene {
     this.solids = undefined
     this.hiddenNpcs = ''
     this.cfg = data
+    this.cin = null
+    this.wantCinema = data.cinemaId?.() ?? null
     this.player = undefined
     this.armed = false
     this.travelling = false
@@ -277,6 +282,89 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private inputLocked = false
+
+  // ── Câmera de conversa ─────────────────────────────────
+  // O mestre põe dois personagens em cena: a câmera se abre sobre o lugar onde eles estão (a interface desfoca e
+  // escurece esse fundo) e os retratos grandes entram por cima, em tela (ver `portrait`). Trocar os personagens
+  // desliza a câmera. A câmera normal fica quieta enquanto a conversa tem alguém à vista.
+
+  /** Quem deve estar em cena (null = ninguém). Guardado à parte pra sobreviver a reiniciar a cena. */
+  private wantCinema: string[] | null = null
+  private cin: { zoom: number; round: boolean; bounds: boolean; ending: boolean; holding: boolean } | null = null
+
+  /** O mestre mudou quem está em cena. null devolve a câmera normal. */
+  cinema(ids: string[] | null) {
+    this.wantCinema = ids && ids.length ? ids : null
+  }
+
+  private cinemaTarget(id: string): Phaser.GameObjects.Sprite | null {
+    const hub = this.cfg.hub
+    if (this.player && hub && id === hub.link.selfId) return this.player.sprite
+    return this.remotes?.spriteOf(id) ?? this.remotes?.spriteOf(NPC_PEER + id) ?? this.npcs?.spriteOf(id) ?? null
+  }
+
+  /** A câmera de conversa está de olho em alguém agora (a câmera normal fica quieta). */
+  private cinemaHolds(): boolean {
+    return !!this.cin && !this.cin.ending && this.cin.holding
+  }
+
+  /**
+   * O retrato de um personagem em cena: o desenho dele parado, de frente, ampliado e suavizado (256×256), pra
+   * interface desenhar. null se ele não está nesta zona (ou é um boneco sem folha de "parado").
+   */
+  portrait(id: string): HTMLCanvasElement | null {
+    const target = this.cinemaTarget(id)
+    if (!target) return null
+    const hi = hiResFront(this, baseKey(target.texture.key))
+    if (!hi) return null
+    const src = this.textures.get(hi.texture).getSourceImage() as CanvasImageSource
+    const size = FRAME * HI_SCALE
+    const out = document.createElement('canvas')
+    out.width = size
+    out.height = size
+    out.getContext('2d')!.drawImage(src, 0, 0, size, size, 0, 0, size, size)
+    return out
+  }
+
+  private cinemaUpdate(dt: number) {
+    const cam = this.cameras.main
+    const want = this.wantCinema
+    // começou
+    if (want && !this.cin) {
+      this.cin = { zoom: cam.zoom, round: cam.roundPixels, bounds: cam.useBounds, ending: false, holding: false }
+      cam.removeBounds()
+      cam.setRoundPixels(false)
+    }
+    const c = this.cin
+    if (!c) return
+    // terminou: a câmera volta ao que era e só então a cena solta tudo
+    if (!want || c.ending) {
+      c.ending = true
+      c.holding = false
+      const k = 1 - Math.exp(-dt * 5)
+      cam.setZoom(cam.zoom + (c.zoom - cam.zoom) * k)
+      if (Math.abs(cam.zoom - c.zoom) < 0.03) {
+        cam.setZoom(c.zoom)
+        if (c.bounds) cam.setBounds(0, 0, this.cfg.zone.width * TILE, this.cfg.zone.height * TILE)
+        cam.setRoundPixels(c.round)
+        this.cin = null
+        if (this.wantCinema) this.cinemaUpdate(0)
+      }
+      return
+    }
+    // quem está nesta zona e à vista
+    const sprites = want.map((id) => this.cinemaTarget(id)).filter((s): s is Phaser.GameObjects.Sprite => !!s)
+    c.holding = sprites.length > 0
+    if (!c.holding) return // ninguém aqui: câmera normal até aparecer
+    const minX = Math.min(...sprites.map((s) => s.x)), maxX = Math.max(...sprites.map((s) => s.x))
+    const minY = Math.min(...sprites.map((s) => s.y - 44)), maxY = Math.max(...sprites.map((s) => s.y))
+    const w = maxX - minX + CINEMA_WIDE.padX, h = maxY - minY + CINEMA_WIDE.padY
+    const goal = Phaser.Math.Clamp(Math.min(cam.width / w, cam.height / h), CINEMA_WIDE.minZoom, CINEMA_WIDE.maxZoom)
+    const k = 1 - Math.exp(-dt * 4)
+    cam.setZoom(cam.zoom + (goal - cam.zoom) * k)
+    cam.scrollX += ((minX + maxX) / 2 - cam.width / 2 - cam.scrollX) * k
+    cam.scrollY += ((minY + maxY) / 2 - cam.height / 2 - cam.scrollY) * k
+  }
 
   /** Trava/destrava o teclado do boneco (cena do mestre por cima da tela). */
   setInputLocked(locked: boolean) {
@@ -479,7 +567,8 @@ export class WorldScene extends Phaser.Scene {
         x = cam.clampX(x)
         y = cam.clampY(y)
       }
-      cam.setScroll(x, y)
+      // na câmera de conversa quem manda na câmera é ela (senão as duas brigam e o enquadramento fica no meio do caminho)
+      if (!this.cinemaHolds()) cam.setScroll(x, y)
       ;(ctl && !this.player ? ctl.blob : this.blob)?.setPosition(s.x, s.y - 1).setDepth(s.depth - 0.5)
     }
     // a grama chacoalha embaixo de quem está andando
@@ -487,7 +576,7 @@ export class WorldScene extends Phaser.Scene {
     const moving = !!s && (s.body as Phaser.Physics.Arcade.Body).velocity.lengthSq() > 1
     this.remotes?.update(this.game.loop.delta / 1000)
     this.npcs?.update(player?.sprite)
-    if (this.following) {
+    if (this.following && !this.cinemaHolds()) {
       const p = this.cfg.hub?.peers.get(this.following)
       if (p?.state && p.state.zone === this.cfg.zone.id) {
         cam.scrollX += (p.state.x - cam.width / 2 - cam.scrollX) * FOLLOW_LERP
@@ -498,6 +587,7 @@ export class WorldScene extends Phaser.Scene {
         void this.watchZone(p.state.zone).finally(() => { this.switching = false })
       }
     }
+    this.cinemaUpdate(this.game.loop.delta / 1000)
     // hora, tempo e vento do mestre (ao vivo)
     const liveEnv = this.cfg.hub?.envFor(this.cfg.zone.id) ?? null
     if (this.lighting) this.lighting.liveEnv = liveEnv

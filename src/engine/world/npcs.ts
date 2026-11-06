@@ -38,6 +38,12 @@ export class NpcLayer {
     return [...this.items.values()].filter((i) => !this.hidden.has(i.npc.id)).map((i) => i.sprite).filter((s): s is Phaser.GameObjects.Sprite => !!s)
   }
 
+  /** O boneco deste NPC parado, se está à vista (câmera de conversa). */
+  spriteOf(id: string): Phaser.GameObjects.Sprite | null {
+    const it = this.items.get(id)
+    return it && it.sprite && it.sprite.active && it.sprite.visible && !this.hidden.has(id) ? it.sprite : null
+  }
+
   /** Esconde (ou mostra de volta) os NPCs parados com estes ids. */
   setHidden(ids: Set<string>) {
     this.hidden = ids

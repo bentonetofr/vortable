@@ -57,6 +57,12 @@ export class Remotes {
     return [...this.avatars.values()].filter((a) => a.sprite?.visible).map((a) => a.sprite!)
   }
 
+  /** O boneco deste jogador, se está nesta zona e à vista (câmera de conversa). */
+  spriteOf(id: string): Phaser.GameObjects.Sprite | null {
+    const s = this.avatars.get(id)?.sprite
+    return s && s.active && s.visible ? s : null
+  }
+
   update(dt: number) {
     const now = this.scene.time.now
     // entrou / trocou de boneco
