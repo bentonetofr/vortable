@@ -38,6 +38,46 @@ export function bearing(r: Ruler) {
 
 export const rulerLength = (r: Ruler) => Math.hypot(r.x1 - r.x0, r.y1 - r.y0)
 
+// ── Tipos de régua ──────────────────────────────────────
+// linha = distância e direção · rect = largura × altura e área · circle = raio, diâmetro e área ·
+// cone = alcance, abertura e área (setor de círculo, como um cone de magia ou de visão).
+
+export type RulerMode = 'line' | 'rect' | 'circle' | 'cone'
+export const RULER_MODES: RulerMode[] = ['line', 'rect', 'circle', 'cone']
+export const CONE_ANGLES = [30, 60, 90, 120]
+
+/** Pixels quadrados do mundo → metros quadrados. */
+export const areaToM2 = (px2: number) => px2 * pxToMeters(1) ** 2
+
+const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
+
+/** "24,0 m²" (até 100 m², 1 casa decimal; acima, inteiro com separador de milhar). */
+export function formatArea(px2: number) {
+  const m2 = areaToM2(px2)
+  return m2 < 100 ? `${nf.format(m2)} m²` : `${nf0.format(m2)} m²`
+}
+
+/** O retângulo da régua (cantos opostos), já normalizado. */
+export function rulerRect(r: Ruler) {
+  const x = Math.min(r.x0, r.x1), y = Math.min(r.y0, r.y1)
+  const w = Math.abs(r.x1 - r.x0), h = Math.abs(r.y1 - r.y0)
+  return { x, y, w, h, area: w * h, perimeter: 2 * (w + h) }
+}
+
+/** O círculo da régua: o centro é o primeiro ponto e o raio vai até o segundo. */
+export function rulerCircle(r: Ruler) {
+  const radius = rulerLength(r)
+  return { cx: r.x0, cy: r.y0, radius, area: Math.PI * radius * radius, circumference: 2 * Math.PI * radius }
+}
+
+/** O cone da régua: a ponta é o primeiro ponto, o eixo vai até o segundo e `angle` (graus) é a abertura total. */
+export function rulerCone(r: Ruler, angle: number) {
+  const range = rulerLength(r)
+  const axis = Math.atan2(r.y1 - r.y0, r.x1 - r.x0)
+  const half = (angle * Math.PI) / 360
+  return { range, axis, half, area: (angle / 360) * Math.PI * range * range, chord: 2 * range * Math.sin(half) }
+}
+
 /** O passo (em metros) das marcas da régua: o menor "redondo" que deixa as marcas separadas na tela. */
 export function tickStepMeters(zoom: number, minGapPx = 9) {
   const pxPerMeter = (TILE / METERS_PER_TILE) * zoom

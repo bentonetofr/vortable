@@ -7,6 +7,7 @@
 import type { Appearance, Dir, WorldData, ZoneData, ZoneLight, ZoneObject } from '../types'
 import { ROOM_PRESETS, type RoomStyle } from '../world/rooms'
 import type { ZoneSummary } from '../storage'
+import type { RulerMode } from '../world/measure'
 
 export type Tool = 'brush' | 'fill' | 'erase' | 'object' | 'select' | 'room' | 'light' | 'portal' | 'spawn' | 'npc' | 'ruler'
 
@@ -54,6 +55,10 @@ export class EditorState {
   roomStyle: RoomStyle = { ...ROOM_PRESETS[0].style }
   /** Ferramenta Cômodo: criar cômodo, riscar parede interna ou abrir porta. */
   roomMode: 'room' | 'wall' | 'door' = 'room'
+  /** Ferramenta Régua: linha, área (retângulo), círculo ou cone. */
+  rulerMode: RulerMode = 'line'
+  /** Abertura do cone da régua, em graus. */
+  coneAngle = 60
   snap = false
   showGrid = false
   showCollision = false
@@ -104,7 +109,7 @@ export class EditorState {
     for (const fn of this.listeners) fn(c)
   }
 
-  set(patch: Partial<Pick<EditorState, 'tool' | 'terrain' | 'brush' | 'objectKind' | 'flip' | 'roomStyle' | 'roomMode' | 'snap' | 'showGrid' | 'showCollision' | 'selected' | 'selectedPortal' | 'selectedLight' | 'lightLook' | 'lightPreview' | 'previewHour' | 'zoom' | 'npcDraft'>>) {
+  set(patch: Partial<Pick<EditorState, 'tool' | 'terrain' | 'brush' | 'objectKind' | 'flip' | 'roomStyle' | 'roomMode' | 'rulerMode' | 'coneAngle' | 'snap' | 'showGrid' | 'showCollision' | 'selected' | 'selectedPortal' | 'selectedLight' | 'lightLook' | 'lightPreview' | 'previewHour' | 'zoom' | 'npcDraft'>>) {
     Object.assign(this, patch)
     if (patch.tool && patch.tool !== 'select') this.selected = []
     if (patch.tool && patch.tool !== 'portal') this.selectedPortal = null

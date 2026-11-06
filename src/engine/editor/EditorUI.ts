@@ -31,6 +31,7 @@ import { SURFACE_LABELS, type Surface } from '../audio/steps'
 import { soundOf } from '../audio/ZoneAudio'
 import { readPrefs, writePrefs } from '../audio/prefs'
 import { solidTerrainRects } from '../world/ground'
+import { CONE_ANGLES, type RulerMode } from '../world/measure'
 import { fenceSolids } from '../world/fences'
 
 export interface EditorHooks {
@@ -155,6 +156,10 @@ export class EditorUI {
   private testing = false
   private modals: (() => void)[] = []
   private zoomLabel!: HTMLButtonElement
+  private rulerBar!: HTMLElement
+  private rulerModeButtons = new Map<RulerMode, HTMLButtonElement>()
+  private coneAngleButtons = new Map<number, HTMLButtonElement>()
+  private coneAngleEl!: HTMLElement
   private npcPanel!: NpcPanel
   private npcButton!: HTMLButtonElement
   private zoomSlider!: HTMLInputElement
@@ -172,7 +177,7 @@ export class EditorUI {
       toast: (msg, error) => this.toast(msg, error),
       specials: hooks.npcLibrary,
     })
-    this.stage = h('div', { class: 'vt-stage' }, this.buildZoomBar(), hooks.externalBar ? null : this.buildQuick(), this.npcPanel.el)
+    this.stage = h('div', { class: 'vt-stage' }, this.buildZoomBar(), this.buildRulerBar(), hooks.externalBar ? null : this.buildQuick(), this.npcPanel.el)
     this.root = h('div', { class: `vt-root${readDrawer(!!hooks.externalBar) ? ' vt-drawer-open' : ''}` },
       this.buildTools(),
       this.buildDrawer(),
@@ -378,6 +383,37 @@ export class EditorUI {
     this.npcButton = h('button', { class: 'vt-tool', title: 'Gerador de NPCs', html: ICONS.npc, onclick: () => { this.npcPanel.toggle(); this.refresh() } }) as HTMLButtonElement
     el.append(this.npcButton)
     return el
+  }
+
+  /** Tipos de régua (só aparece com a ferramenta Régua): linha, área, círculo e cone. */
+  private buildRulerBar() {
+    const modes: { id: RulerMode; label: string; icon: string; tip: string }[] = [
+      { id: 'line', label: 'Linha', icon: ICONS.ruler, tip: 'Linha: distância e direção (Shift: ângulos de 45°)' },
+      { id: 'rect', label: 'Área', icon: ICONS.rulerRect, tip: 'Área: retângulo com largura, altura, perímetro e m² (Shift: quadrado)' },
+      { id: 'circle', label: 'Círculo', icon: ICONS.rulerCircle, tip: 'Círculo: arraste do centro até a borda e veja raio, diâmetro e m²' },
+      { id: 'cone', label: 'Cone', icon: ICONS.rulerCone, tip: 'Cone: arraste da ponta até o alcance e veja o tamanho, a abertura e os m² (Shift: ângulos de 45°)' },
+    ]
+    const buttons: HTMLElement[] = []
+    for (const m of modes) {
+      const b = h('button', {
+        class: 'vt-seg vt-rulerbar-btn', title: m.tip, 'aria-label': m.tip,
+        onclick: () => this.state.set({ rulerMode: m.id, tool: 'ruler' }),
+      }, h('span', { class: 'vt-rulerbar-ico', html: m.icon }), h('span', {}, m.label)) as HTMLButtonElement
+      this.rulerModeButtons.set(m.id, b)
+      buttons.push(b)
+    }
+    const angles = CONE_ANGLES.map((a) => {
+      const b = h('button', {
+        class: 'vt-seg vt-rulerbar-angle-btn', title: `Abertura do cone: ${a}°`,
+        onclick: () => this.state.set({ coneAngle: a }),
+      }, `${a}°`) as HTMLButtonElement
+      this.coneAngleButtons.set(a, b)
+      return b
+    })
+    this.coneAngleEl = h('div', { class: 'vt-segmented vt-rulerbar-angles', hidden: true }, h('span', { class: 'vt-rulerbar-lbl' }, 'Abertura'), ...angles)
+    this.rulerBar = h('div', { class: 'vt-rulerbar', hidden: true, role: 'toolbar', 'aria-label': 'Tipo de régua' },
+      h('div', { class: 'vt-segmented' }, ...buttons), this.coneAngleEl)
+    return this.rulerBar
   }
 
   /** Controle de zoom no canto do palco: −, régua, porcentagem (volta a 100%), +, enquadrar. */
@@ -1354,6 +1390,12 @@ export class EditorUI {
     for (const [id, b] of this.toolButtons) b.classList.toggle('vt-on', s.tool === id)
     for (const t of this.toggles) t.el.classList.toggle('vt-on', t.on())
     this.npcButton?.classList.toggle('vt-on', this.npcPanel.isOpen || this.state.tool === 'npc')
+    if (this.rulerBar) {
+      this.rulerBar.hidden = s.tool !== 'ruler'
+      for (const [id, b] of this.rulerModeButtons) b.classList.toggle('vt-on', s.rulerMode === id)
+      this.coneAngleEl.hidden = s.rulerMode !== 'cone'
+      for (const [a, b] of this.coneAngleButtons) b.classList.toggle('vt-on', s.coneAngle === a)
+    }
     for (const [id, b] of this.tabButtons) b.classList.toggle('vt-on', this.tab === id)
     for (const [id, c] of this.terrainCells) c.classList.toggle('vt-on', s.terrain === id && (s.tool === 'brush' || s.tool === 'fill'))
     const chosen = s.tool === 'object' && s.objectKind ? objectDef(s.objectKind) : undefined
@@ -1383,7 +1425,12 @@ export class EditorUI {
       select: s.selected.length ? 'Arraste pra mover · setas empurram · F espelha · Ctrl D duplica · Del apaga' : 'Clique num objeto (Shift soma) ou arraste um retângulo pra selecionar',
       portal: s.selectedPortal ? 'Escolha o destino no painel · arraste pra mover · Del apaga' : 'Arraste pra desenhar uma saída · clique numa saída pra editar',
       spawn: 'Clique onde o jogador deve aparecer',
-      ruler: 'Régua (1 tile = 1 m): segure o botão e arraste pra medir em qualquer direção · Shift: ângulos de 45° · ao soltar, a régua some',
+      ruler: {
+        line: 'Régua (1 tile = 1 m): segure o botão e arraste pra medir em qualquer direção · Shift: ângulos de 45° · ao soltar, a régua some',
+        rect: 'Régua de área: arraste de um canto ao oposto e veja largura, altura, perímetro e m² · Shift: quadrado · ao soltar, some',
+        circle: 'Régua de círculo: arraste do centro até a borda e veja raio, diâmetro e m² · ao soltar, some',
+        cone: 'Régua de cone: arraste da ponta até o alcance (escolha a abertura na barra) · Shift: ângulos de 45° · ao soltar, some',
+      }[s.rulerMode],
       npc: s.npcDraft?.id ? 'Clique no novo lugar do NPC · Esc cancela' : 'Clique no mapa pra pôr o NPC · Esc cancela',
       light: s.selectedLight ? 'Arraste a luz pra mover · ajuste no painel · Del apaga' : 'Clique pra pôr uma luz · clique numa luz pra editar · I liga/desliga a prévia',
       room: { room: 'Cômodo: arraste pra criar · clique aplica o estilo · Alt + clique copia · Ctrl + arrastar apaga', wall: 'Parede interna: risque uma linha dentro do cômodo', door: 'Porta: arraste sobre uma parede pra abrir um vão' }[s.roomMode],

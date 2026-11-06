@@ -31,7 +31,7 @@ import { ZoneAudio } from '../audio/ZoneAudio'
 import { readPrefs } from '../audio/engine'
 import { skyOf } from '../world/daylight'
 import { NpcLayer } from '../world/npcs'
-import { bearing, formatMeters, metersToPx, rulerLength, tickStepMeters, type Ruler } from '../world/measure'
+import { bearing, formatArea, formatMeters, metersToPx, rulerCircle, rulerCone, rulerLength, rulerRect, tickStepMeters, type Ruler } from '../world/measure'
 import { buildCharacter } from '../character/compose'
 import type { EditorState } from './EditorState'
 import { applyRooms, connectedRoom, decodeRoom, encodeRoom, roomRoles } from '../world/rooms'
@@ -1355,13 +1355,23 @@ export class EditorScene extends Phaser.Scene {
   private rulerTexts: Phaser.GameObjects.Text[] = []
   /** A régua do clique que está apertado (some ao soltar). */
   private rulerLive: Ruler | null = null
-  /** Move a ponta solta da régua; Shift trava o ângulo em múltiplos de 45°. */
+  /** Move a ponta solta da régua; Shift trava o ângulo em múltiplos de 45° (na área, vira quadrado; no círculo, nada). */
   private rulerMove(wx: number, wy: number, shift: boolean) {
     const r = this.rulerLive
     if (!r) return
     const ax = r.x0, ay = r.y0
     let x = wx, y = wy
-    if (shift) {
+    const mode = this.state.rulerMode
+    if (shift && mode === 'rect') {
+      const side = Math.max(Math.abs(wx - ax), Math.abs(wy - ay))
+      const s = this.state.snap ? Math.round(side / (TILE / 2)) * (TILE / 2) : side
+      x = ax + (wx >= ax ? s : -s)
+      y = ay + (wy >= ay ? s : -s)
+    } else if (shift && mode === 'circle') {
+      const s = this.state.snap ? this.snapped(wx, wy) : { x: wx, y: wy }
+      x = s.x
+      y = s.y
+    } else if (shift) {
       const len = Math.hypot(wx - ax, wy - ay)
       const ang = Math.round(Math.atan2(wy - ay, wx - ax) / (Math.PI / 4)) * (Math.PI / 4)
       // com a grade ligada, o comprimento também encaixa (meio tile)
@@ -1411,7 +1421,80 @@ export class EditorScene extends Phaser.Scene {
       }
     }
     const stepPx = metersToPx(tickStepMeters(zoom))
+    const mode = this.state.rulerMode
+    const AMBER = 0xffc174
+    /** Contorno escuro por baixo e a cor por cima (aparece em qualquer chão). */
+    const outline = (draw: () => void) => {
+      g.lineStyle(px * 5, 0x000000, 0.55); draw()
+      g.lineStyle(px * 2.5, AMBER, 1); draw()
+    }
+    const dot = (x: number, y: number) => {
+      g.fillStyle(0x000000, 0.7).fillCircle(x, y, px * 5.5)
+      g.fillStyle(AMBER, 1).fillCircle(x, y, px * 3.5)
+    }
+    /** Marcas numa linha, a cada passo "redondo" que cabe na tela. */
+    const ticks = (ax: number, ay: number, bx: number, by: number) => {
+      const l = Math.hypot(bx - ax, by - ay)
+      if (l < 1) return
+      const ux2 = (bx - ax) / l, uy2 = (by - ay) / l
+      for (let k = 1; k <= Math.floor(l / stepPx); k++) {
+        const half = (k % 5 === 0 ? 8 : 5) * px
+        const cx = ax + ux2 * k * stepPx, cy = ay + uy2 * k * stepPx
+        g.lineStyle(px * 2, AMBER, 1).lineBetween(cx + uy2 * half, cy - ux2 * half, cx - uy2 * half, cy + ux2 * half)
+      }
+    }
     for (const r of list) {
+      if (mode === 'rect') {
+        const q = rulerRect(r)
+        if (q.w < 1 && q.h < 1) continue
+        g.fillStyle(AMBER, 0.16).fillRect(q.x, q.y, q.w, q.h)
+        outline(() => g.strokeRect(q.x, q.y, q.w, q.h))
+        ticks(q.x, q.y, q.x + q.w, q.y)
+        ticks(q.x, q.y, q.x, q.y + q.h)
+        for (const [x, y] of [[q.x, q.y], [q.x + q.w, q.y], [q.x, q.y + q.h], [q.x + q.w, q.y + q.h]] as const) dot(x, y)
+        if (q.w >= 1) label(formatMeters(q.w), q.x + q.w / 2, q.y - 14 * px, 0.9)
+        if (q.h >= 1) label(formatMeters(q.h), q.x + q.w + 26 * px, q.y + q.h / 2, 0.9)
+        label(`${formatArea(q.area)}
+perímetro ${formatMeters(q.perimeter)}`, q.x + q.w / 2, q.y + q.h / 2)
+        continue
+      }
+      if (mode === 'circle') {
+        const c = rulerCircle(r)
+        if (c.radius < 1) continue
+        g.fillStyle(AMBER, 0.16).fillCircle(c.cx, c.cy, c.radius)
+        outline(() => g.strokeCircle(c.cx, c.cy, c.radius))
+        // o raio, com marcas, e o diâmetro tracejado do outro lado
+        outline(() => g.lineBetween(r.x0, r.y0, r.x1, r.y1))
+        ticks(r.x0, r.y0, r.x1, r.y1)
+        g.lineStyle(px * 1.5, 0xffffff, 0.35)
+        dashed(r.x0, r.y0, r.x0 * 2 - r.x1, r.y0 * 2 - r.y1)
+        dot(r.x0, r.y0); dot(r.x1, r.y1)
+        label(`raio ${formatMeters(c.radius)}
+Ø ${formatMeters(c.radius * 2)}
+${formatArea(c.area)}`, c.cx, c.cy - 30 * px)
+        continue
+      }
+      if (mode === 'cone') {
+        const k = rulerCone(r, this.state.coneAngle)
+        if (k.range < 1) continue
+        const steps = 28
+        const pts: { x: number; y: number }[] = [{ x: r.x0, y: r.y0 }]
+        for (let i = 0; i <= steps; i++) {
+          const a = k.axis - k.half + (2 * k.half * i) / steps
+          pts.push({ x: r.x0 + Math.cos(a) * k.range, y: r.y0 + Math.sin(a) * k.range })
+        }
+        g.fillStyle(AMBER, 0.16).fillPoints(pts, true, true)
+        outline(() => g.strokePoints(pts, true, true))
+        g.lineStyle(px * 1.5, 0xffffff, 0.35)
+        dashed(r.x0, r.y0, r.x1, r.y1)
+        ticks(r.x0, r.y0, r.x1, r.y1)
+        dot(r.x0, r.y0); dot(r.x1, r.y1)
+        const mx = r.x0 + Math.cos(k.axis) * k.range * 0.58, my = r.y0 + Math.sin(k.axis) * k.range * 0.58
+        label(`${formatMeters(k.range)} · ${this.state.coneAngle}°
+${formatArea(k.area)}
+fundo ${formatMeters(k.chord)}`, mx, my)
+        continue
+      }
       const len = rulerLength(r)
       if (len < 1) continue
       const ux = (r.x1 - r.x0) / len, uy = (r.y1 - r.y0) / len

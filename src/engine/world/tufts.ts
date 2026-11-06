@@ -28,14 +28,22 @@ const MAX_VISIBLE = 3000
  */
 export interface Tuft { key: string; x: number; bottom: number }
 
-/** Tufo de cada terreno/variação (null = sem tufo: desenha o quadro normal). */
-const tuftKeys = new Map<string, Tuft | null>()
+/**
+ * Tufo de cada terreno/variação (null = sem tufo: desenha o quadro normal).
+ * O cache é POR gerenciador de texturas: se o jogo for recriado (reabrir o Vortable, trocar de tela),
+ * o novo gerenciador começa sem as texturas dos tufos. Um cache global apontaria pra texturas que não
+ * existem mais, e o Phaser desenha no lugar o quadrado preto de borda e diagonal verdes.
+ */
+const tuftKeysByManager = new WeakMap<Phaser.Textures.TextureManager, Map<string, Tuft | null>>()
 
 /** O tufo (o que difere do miolo liso), recortado na primeira vez. */
 export function tuftTexture(scene: Phaser.Scene, t: TerrainDef, frame: number): Tuft | null {
   const id = `${t.id}:${frame}`
+  let tuftKeys = tuftKeysByManager.get(scene.textures)
+  if (!tuftKeys) tuftKeysByManager.set(scene.textures, (tuftKeys = new Map()))
   const known = tuftKeys.get(id)
-  if (known !== undefined) return known
+  // sem a textura (alguém a removeu) não vale: recorta de novo
+  if (known !== undefined && (known === null || scene.textures.exists(known.key))) return known
   let tuft: Tuft | null = null
   if (!t.gen && !t.wang && !t.fence && terrainSway(t) > 0) {
     const src = scene.textures.get(terrainTexture(t)).getSourceImage() as CanvasImageSource
