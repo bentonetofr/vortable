@@ -123,6 +123,8 @@ export class WorldScene extends Phaser.Scene {
   private npcMount: { npc: ZoneNpc; key: string; rider: Phaser.GameObjects.Sprite } | null = null
   /** Na garupa do cavalo de outro jogador: o cavalo (id e desenho), o cavaleiro parado e há quanto tempo o condutor sumiu. */
   private pillion: { npc: string; horse: Appearance; rider: Phaser.GameObjects.Sprite; lost: number } | null = null
+  /** O NPC que o mestre controla, na garupa do cavalo de outro. */
+  private npcPillion: { npc: string; horse: Appearance; rider: Phaser.GameObjects.Sprite; lost: number } | null = null
   /** Quanto andou desde o último passo, e onde estava no quadro anterior. */
 
   constructor() {
@@ -136,6 +138,7 @@ export class WorldScene extends Phaser.Scene {
     this.mount = null
     this.npcMount = null
     this.pillion = null
+    this.npcPillion = null
     this.mounting = false
     this.mountBtn?.destroy()
     this.mountBtn = undefined
@@ -647,6 +650,7 @@ export class WorldScene extends Phaser.Scene {
       ctl.player.update()
       this.publishNpc(ctl)
       this.updateNpcMount(ctl)
+      this.updateNpcPillion(ctl)
       this.occluders.update(ctl.player.sprite.x, ctl.player.sprite.y)
       // as saídas valem pro NPC como pro jogador: só disparam depois que ele sai de todas
       if (!this.travelling) {
@@ -654,6 +658,7 @@ export class WorldScene extends Phaser.Scene {
         if (!portal) this.armed = true
         else if (this.armed && portal.to) {
           if (this.npcMount) this.dismountNpc()          // a saída não leva o cavalo
+          if (this.npcPillion) this.dismountNpcPillion()
           void this.travelNpc(portal)
         }
       }
@@ -764,6 +769,7 @@ export class WorldScene extends Phaser.Scene {
     const ctl = this.npcCtl
     if (!ctl) return
     if (this.npcMount) this.dismountNpc()
+    if (this.npcPillion) this.dismountNpcPillion()
     this.npcCtl = null
     window.removeEventListener('keydown', this.npcNoScroll)
     const s = ctl.player.sprite
@@ -788,6 +794,7 @@ export class WorldScene extends Phaser.Scene {
     const ctl = this.npcCtl
     if (!ctl || ctl.form === form) return
     if (this.npcMount) this.dismountNpc()
+    if (this.npcPillion) this.dismountNpcPillion()
     const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
     if (!npc) return
     if (form === 'rat') {
@@ -1174,11 +1181,14 @@ export class WorldScene extends Phaser.Scene {
 
   private async toggleNpcMount() {
     const ctl = this.npcCtl
+    if (ctl && this.npcPillion && !this.travelling) { this.dismountNpcPillion(); return }
     if (!ctl || this.travelling || this.mounting || ctl.player.frozen || ctl.player.locked) return
     if (this.npcMount) { this.dismountNpc(); return }
     if (ctl.form) return                                   // rato não monta
     const horse = nearestHorse(this.cfg.zone.npcs ?? [], ctl.player.sprite.x, ctl.player.sprite.y, this.busyNpcIds())
-    if (horse) await this.mountNpcOn(ctl, horse)
+    if (horse) { await this.mountNpcOn(ctl, horse); return }
+    const ridden = this.nearestRidden(ctl.player.sprite.x, ctl.player.sprite.y)
+    if (ridden) await this.mountNpcPillion(ctl, ridden)
   }
 
   private async mountNpcOn(ctl: NonNullable<WorldScene['npcCtl']>, horse: ZoneNpc) {
@@ -1247,8 +1257,71 @@ export class WorldScene extends Phaser.Scene {
     }
     if (this.travelling || this.mounting || p.frozen || p.locked || ctl.form) { this.showMountUi(null, null); return }
     if (m) { this.showMountUi('Desmontar', p.sprite); return }
+    if (this.npcPillion) return                               // o da garupa tem o próprio botão (Descer)
     const near = nearestHorse(this.cfg.zone.npcs ?? [], p.sprite.x, p.sprite.y, this.busyNpcIds())
-    this.showMountUi(near ? 'Montar' : null, near)
+    if (near) { this.showMountUi('Montar', near); return }
+    const ridden = this.nearestRidden(p.sprite.x, p.sprite.y)
+    this.showMountUi(ridden ? 'Montar na garupa' : null, ridden)
+  }
+
+  /** O NPC do mestre vai na garupa do cavalo de outro: fica escondido, parado, e segue quem conduz. */
+  private async mountNpcPillion(ctl: NonNullable<WorldScene['npcCtl']>, r: { npc: string; horse: Appearance }) {
+    const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
+    if (!npc) return
+    this.mounting = true
+    try {
+      await buildCharacter(this, NPC_RIDER_KEY, this.cfg.assetBase, { ...npc.appearance, pose: 'riding' })
+    } catch (err) {
+      console.error('[vortable] cavaleiro da garupa não carregou', err)
+      this.mounting = false
+      return
+    }
+    this.mounting = false
+    if (!this.sys.isActive() || this.npcCtl !== ctl || this.npcMount || this.npcPillion) return
+    const rider = this.add.sprite(ctl.player.sprite.x, ctl.player.sprite.y, `${NPC_RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
+    this.npcPillion = { npc: r.npc, horse: r.horse, rider, lost: 0 }
+    ctl.player.locked = true
+    ctl.player.sprite.setVisible(false)
+    ;(ctl.player.sprite.body as Phaser.Physics.Arcade.Body).enable = false
+    ctl.blob.setVisible(false)
+    this.cfg.hub?.hostNpc({ id: ctl.id, name: npc.name, appearance: npc.appearance, showName: !!npc.showName, mount: { appearance: r.horse, npc: r.npc, seat: 'back' } })
+  }
+
+  /** O NPC desce da garupa: fica ao lado do cavalo. */
+  private dismountNpcPillion() {
+    const p = this.npcPillion
+    const ctl = this.npcCtl
+    if (!p || !ctl) return
+    this.npcPillion = null
+    p.rider.destroy()
+    const s = ctl.player.sprite
+    s.setPosition(s.x + 24, s.y + 4)
+    ;(s.body as Phaser.Physics.Arcade.Body).enable = true
+    s.setVisible(true)
+    ctl.blob.setVisible(true)
+    ctl.player.locked = this.inputLocked
+    const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
+    if (npc) this.cfg.hub?.hostNpc({ id: ctl.id, name: npc.name, appearance: npc.appearance, showName: !!npc.showName })
+  }
+
+  /** Cada quadro, na garupa: segue o condutor; se ele desce ou some, o NPC desce junto. */
+  private updateNpcPillion(ctl: NonNullable<WorldScene['npcCtl']>) {
+    const p = this.npcPillion
+    if (!p) return
+    const d = this.remotes?.driverOf(p.npc) ?? null
+    if (!d) {
+      p.lost += this.game.loop.delta
+      if (p.lost > 700) this.dismountNpcPillion()
+      return
+    }
+    p.lost = 0
+    ctl.player.sprite.setPosition(d.x, d.y)
+    const [ox, oy, od] = pillionOffset(d.dir)
+    const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
+    p.rider.setScale(npc?.appearance.height ?? 1).setPosition(d.x + ox, d.y - RIDER_LIFT + oy).setDepth(d.depth + od)
+    const key = `${NPC_RIDER_KEY}:idle:${d.dir}`
+    if (this.anims.exists(key)) p.rider.anims.play(key, true)
+    this.showMountUi('Descer', d)
   }
 
   private toast(msg: string) {

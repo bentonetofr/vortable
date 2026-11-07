@@ -25,7 +25,7 @@ export interface DriverInfo { x: number; y: number; dir: Dir; depth: number }
 /** Deslocamento do cavaleiro da garupa em relação ao do cavalo, por direção: [x, y, profundidade extra]. */
 export function pillionOffset(dir: Dir): [number, number, number] {
   switch (dir) {
-    case 'down': return [0, -4, -0.1]
+    case 'down': return [0, -5, -0.3]
     case 'up': return [0, 3, 0.3]
     case 'left': return [6, -1, 0.1]
     default: return [-6, -1, 0.1]
