@@ -201,6 +201,17 @@ export class ZoneAudio {
     this.steps.play(surface, prefs.steps * (running ? 0.9 : 0.7), this.stepSide * 0.08, outdoor && weather.rain > 0.2)
   }
 
+  /** Um passo de casco (cavalo): como `step`, mas grave e pesado. `vol` abaixa o som com a distância. */
+  hoofStep(x: number, y: number, running: boolean, weather: WeatherDef, vol = 1) {
+    const prefs = readPrefs()
+    if (!prefs.steps || !this.engine.running) return
+    const outdoor = lightingOf(this.zone).place === 'outdoor'
+    let surface = surfaceAt(this.zone, x, y)
+    if (outdoor && weather.snow >= 0.6 && (surface === 'grass' || surface === 'dirt' || surface === 'sand')) surface = 'snow'
+    this.stepSide = -this.stepSide
+    this.steps.play(surface, prefs.steps * (running ? 0.9 : 0.7) * vol, this.stepSide * 0.08, outdoor && weather.rain > 0.2, true)
+  }
+
   destroy() {
     for (const l of this.layers.values()) l.destroy()
     this.layers.clear()

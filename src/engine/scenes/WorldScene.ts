@@ -82,6 +82,8 @@ const CLOCK_MS = 500
  * andando, os quadros 2 e 6 de 1–8; correndo, o 0 e o 4 de 0–7.
  */
 const FOOTFALLS: Record<string, number[]> = { walk: [2, 6], run: [0, 4] }
+/** Os quadros em que um casco de cavalo bate no chão (as patas em diagonal descem juntas, duas vezes por ciclo). */
+const HOOFFALLS: Record<string, number[]> = { walk: [3, 7], run: [2, 6] }
 
 export class WorldScene extends Phaser.Scene {
   private player?: Player
@@ -289,12 +291,15 @@ export class WorldScene extends Phaser.Scene {
   /** Um passo a cada vez que o quadro da animação é o de um pé tocando o chão. */
   private syncFootsteps(sprite: Phaser.GameObjects.Sprite) {
     const onFrame = (anim: Phaser.Animations.Animation, frame: Phaser.Animations.AnimationFrame) => {
-      const kind = anim.key.split(':')[2] // `${chave}:${walk|run}:${direção}`
-      const feet = FOOTFALLS[kind]
+      const parts = anim.key.split(':') // `${chave}:${walk|run}:${direção}` (a chave tem dois-pontos)
+      const kind = parts[parts.length - 2]
+      const hoof = !!this.mount // montado: quem pisa é o cavalo
+      const feet = (hoof ? HOOFFALLS : FOOTFALLS)[kind]
       if (!feet || !this.audio || !this.lighting) return
       const cols = kind === 'walk' ? 9 : 8
       if (!feet.includes(Number(frame.textureFrame) % cols)) return
-      this.audio.step(sprite.x, sprite.y - 2, kind === 'run', this.lighting.weatherNow)
+      if (hoof) this.audio.hoofStep(sprite.x, sprite.y - 2, kind === 'run', this.lighting.weatherNow)
+      else this.audio.step(sprite.x, sprite.y - 2, kind === 'run', this.lighting.weatherNow)
     }
     sprite.on(Phaser.Animations.Events.ANIMATION_START, onFrame)
     sprite.on(Phaser.Animations.Events.ANIMATION_UPDATE, onFrame)

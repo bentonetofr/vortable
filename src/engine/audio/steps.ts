@@ -44,8 +44,8 @@ export class Steps {
     }
   }
 
-  /** Um passo. `wet` = chão molhado (chuva): um respingo leve junto. */
-  play(surface: Surface, volume: number, pan = 0, wet = false) {
+  /** Um passo. `wet` = chão molhado (chuva): um respingo leve junto. `hoof` = casco de cavalo: mais grave e pesado, com um estalo por cima. */
+  play(surface: Surface, volume: number, pan = 0, wet = false, hoof = false) {
     if (surface === 'rug') return this.playRug(volume, pan, wet)
     const k = KIT[surface]
     const list = this.clips.get(k.set)
@@ -66,7 +66,12 @@ export class Steps {
     const send = e.gain(0.4)
     p.connect(send)
     send.connect(e.reverbSend)
-    e.play(list[i], dest, volume * k.gain * rand(0.8, 1), (k.rate ?? 1) * rand(0.93, 1.07))
+    e.play(list[i], dest, volume * k.gain * (hoof ? 1.4 : 1) * rand(0.8, 1), (k.rate ?? 1) * (hoof ? 0.62 : 1) * rand(0.93, 1.07))
+    if (hoof && surface !== 'wood') {
+      // o estalo do casco batendo (madeira, aguda e curta) por cima do baque
+      const clack = this.clips.get('wood')
+      if (clack?.length) e.play(clack[Math.floor(Math.random() * clack.length)], p, volume * 0.32, rand(1.5, 1.85))
+    }
     if (wet && surface !== 'water') {
       const water = this.clips.get('water')
       if (water?.length) e.play(water[Math.floor(Math.random() * water.length)], p, volume * 0.22, rand(1.1, 1.3))
