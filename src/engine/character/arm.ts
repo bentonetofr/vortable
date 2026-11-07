@@ -22,8 +22,8 @@ const LEG_Y0 = 52
 const LEG_Y1 = 54
 const CORRIDOR_Y0 = 40
 /** Linhas do ombro (braço dobrado ao correr sobe até aqui) e quanto do ombro fica por fora do corpo. */
-const SHOULDER_Y0 = 35
-const SHOULDER_KEEP = 3
+const SHOULDER_Y0 = 33
+const SHOULDER_KEEP = 0
 const CORRIDOR_Y1 = 51
 /** Largura máxima do braço (px) e mínima de pixels claros pra contar como braço. */
 const MAX_ARM = 11
@@ -53,19 +53,22 @@ const lum = (d: Uint8ClampedArray, i: number) => d[i] * 0.299 + d[i + 1] * 0.587
  * Apaga o braço de `sheet` (frames colunas × 4 linhas de quadros de 64), no lugar. `body` é a folha do corpo
  * sozinho, do mesmo tamanho, que diz onde o braço está.
  */
-export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, missing: MissingArm, frames: number, lower?: HTMLCanvasElement) {
+export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, missing: MissingArm, frames: number, keep?: HTMLCanvasElement) {
   const W = sheet.width
   const sctx = sheet.getContext('2d', { willReadFrequently: true })!
   const out = sctx.getImageData(0, 0, sheet.width, sheet.height)
   const b = body.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, body.width, body.height).data
-  // As peças de baixo (calça, bota, faixa...) passam pelas mesmas colunas do braço: onde o braço sai, elas voltam.
-  const low = lower?.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, lower.width, lower.height).data
+  // O que não é braço (cabelo, calça, bota, faixa...) passa pelas mesmas colunas dele: onde o braço sai, isso volta.
+  const low = keep?.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, keep.width, keep.height).data
   let changed = false
-  /** Apaga um pixel do braço; se havia uma peça de baixo ali, ela fica. */
+  /** Onde o braço foi apagado (pra limpar os pixels soltos que sobram em volta). */
+  const marked = new Uint8Array(sheet.width * sheet.height)
+  /** Apaga um pixel do braço; se havia outra peça ali (cabelo, calça...), ela fica. */
   const erase = (i: number) => {
     if (low && low[i + 3] > 0) {
       out.data[i] = low[i]; out.data[i + 1] = low[i + 1]; out.data[i + 2] = low[i + 2]; out.data[i + 3] = low[i + 3]
     } else out.data[i + 3] = 0
+    marked[i >> 2] = 1
     changed = true
   }
 
@@ -102,6 +105,8 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
       let last = -1
       let edge0 = -1
       let misses = 0
+      let cutX = -1
+      let firstY = -1
       for (let y = Y0; y <= Y1; y++) {
         // primeiro pixel do corpo vindo da borda de fora (o contorno)
         let x = edge === 'l' ? 0 : FRAME - 1
@@ -119,10 +124,25 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
         while (x >= 0 && x < FRAME && b[px(x, y) + 3] > 0 && !dark(x) && light <= MAX_ARM) { x += dir; light++ }
         // 3) acabou num contorno ou num buraco, com braço de verdade: apaga do começo até aí (sem o contorno do tronco)
         if (light < MIN_ARM || light > MAX_ARM || x < 0 || x >= FRAME) { if (last >= 0 && ++misses > MAX_MISSES) break; continue }
-        if (edge0 < 0) edge0 = start
+        if (edge0 < 0) { edge0 = start; cutX = x; firstY = y }
         misses = 0
         for (let xx = start; xx !== x; xx += dir) erase(px(xx, y))
         last = y
+      }
+      // Acima da primeira linha em que o braço aparece solto ele está colado no ombro: o que passa das costas do tronco
+      // (o ombro e a parte de cima do braço, que parece uma asa) também é braço e sai. As costas do tronco ficam no
+      // contorno em que o braço acabou.
+      if (cutX >= 0 && firstY > SHOULDER_Y0) {
+        const outlineColor = [b[px(cutX, firstY)], b[px(cutX, firstY) + 1], b[px(cutX, firstY) + 2]]
+        for (let y = SHOULDER_Y0; y < firstY; y++) {
+          let x = edge === 'l' ? 0 : FRAME - 1
+          for (; x !== cutX; x += dir) if (out.data[px(x, y) + 3] !== 0) erase(px(x, y))
+          // a borda nova do tronco ganha o contorno
+          const i = px(cutX, y)
+          if (out.data[i + 3] !== 0 && lum(out.data, i) > lum(b, px(cutX, firstY)) + OUTLINE_SLACK) {
+            out.data[i] = outlineColor[0]; out.data[i + 1] = outlineColor[1]; out.data[i + 2] = outlineColor[2]; changed = true
+          }
+        }
       }
       // sobras: o contorno de baixo da mão (uma tira escura solta, sem nada de claro) nas duas linhas logo abaixo
       for (let y = last + 1; last >= 0 && y <= last + 2 && y < FRAME; y++) {
@@ -139,5 +159,21 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
       }
     }
   }
-  if (changed) sctx.putImageData(out, 0, 0)
+  // pixels soltos (sem vizinho) colados onde o braço estava: sobras do contorno
+  if (changed) {
+    const H = sheet.height
+    const alive = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && out.data[(y * W + x) * 4 + 3] > 0
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (!alive(x, y)) continue
+        let near = false
+        for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) if (x + dx >= 0 && x + dx < W && y + dy >= 0 && y + dy < H && marked[(y + dy) * W + x + dx]) { near = true; break }
+        if (!near) continue
+        let n = 0
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && alive(x + dx, y + dy)) n++
+        if (n <= 1) out.data[(y * W + x) * 4 + 3] = 0
+      }
+    }
+    sctx.putImageData(out, 0, 0)
+  }
 }
