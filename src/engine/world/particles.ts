@@ -93,7 +93,7 @@ export interface ParticleFrame {
 
 const FLIES_MAX = 18
 const DUST_MAX = 30
-const LEAVES_MAX = 160
+const LEAVES_MAX = 260
 const SPARKS_PER_S = 5
 const FLAMES_PER_S = 11
 const SMOKE_PER_S = 1.4
@@ -217,7 +217,7 @@ export class Particles {
     for (const tr of f.trees) {
       if (leaves >= LEAVES_MAX) break
       if (!inView((tr.x0 + tr.x1) / 2, tr.foot, 96)) continue
-      const rate = (0.03 + 0.4 * S * S) * Math.max(0.5, (tr.x1 - tr.x0) / 64)
+      const rate = (0.03 + 0.4 * S * S + 1.6 * wind.gale) * Math.max(0.5, (tr.x1 - tr.x0) / 64)
       for (let n = this.emit(`${tr.x0},${tr.foot}`, rate, dt); n > 0 && leaves < LEAVES_MAX; n--, leaves++) {
         const p = this.take('leaf', tr.x0 + Math.random() * (tr.x1 - tr.x0), tr.y0 + Math.random() * (tr.y1 - tr.y0))
         p.falling = true
@@ -229,11 +229,11 @@ export class Particles {
     // ventania: folhas soltas entrando pelo lado de onde vem o vento
     // (só dentro da zona: a borda de quem entra é a esquerda da tela ou da zona)
     const sx0 = Math.max(0, v.x), sy0 = Math.max(0, v.y), sy1 = Math.min(f.bounds.h, v.y + v.h)
-    if (S > 0.6 && leaves < LEAVES_MAX && sx0 < f.bounds.w && sy0 < sy1) {
-      for (let n = this.emit('stray', (S - 0.6) * 10, dt); n > 0; n--) {
+    if (S > 0.5 && leaves < LEAVES_MAX && sx0 < f.bounds.w && sy0 < sy1) {
+      for (let n = this.emit('stray', (S - 0.5) * 12 + 22 * wind.gale, dt); n > 0; n--) {
         const p = this.take('leaf', sx0 + Math.random() * 40, sy0 + Math.random() * (sy1 - sy0))
         p.falling = false
-        p.vx = 40 * S
+        p.vx = 40 * S + 80 * wind.gale
         p.max = 8 + Math.random() * 6
         p.img.setTint(STRAY_LEAVES[Math.floor(Math.random() * STRAY_LEAVES.length)]).setDepth(DEPTH_LEAF_GROUND)
       }
@@ -369,7 +369,7 @@ export class Particles {
       } else {
         // folha
         const g = wind.gust(p.x, p.y)
-        const push = S * (0.25 + g)
+        const push = S * (0.25 + g) * (1 + 0.9 * wind.gale)
         if (p.falling) {
           // cai devagar, ziguezagueando, levada pelo vento
           p.vy = 12 + 6 * Math.sin(p.phase)

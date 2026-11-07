@@ -79,25 +79,38 @@ export class Wind {
     this.strength += (strength - this.strength) * Math.min(1, dt * 2)
   }
 
+  /**
+   * Quanto é ventania de verdade (0–1): zero até o meio da escala (brisa e vento moderado ficam como sempre foram) e sobe até 1 no
+   * máximo. É o que dá a força extra da Ventania: balanço bem maior, rajadas mais rápidas e constantes, mais folhas voando.
+   */
+  get gale() {
+    const t = Math.max(0, Math.min(1, (this.strength - 0.5) / 0.5))
+    return t * t * (3 - 2 * t)
+  }
+
   /** Rajada neste ponto agora (0–1): duas ondas de tamanhos diferentes andando juntas. */
   gust(x: number, y: number) {
     const u = x * this.dx + y * this.dy
-    const speed = 110 + 160 * this.strength
+    const G = this.gale
+    const speed = 110 + 160 * this.strength + 190 * G
     const a = Math.sin(u * 0.012 - this.time * speed * 0.012)
     const b = Math.sin(u * 0.0047 - this.time * speed * 0.0047 * 0.8 + 1.7)
     const g = 0.5 + 0.5 * (a * 0.6 + b * 0.4)
-    const t = Math.max(0, Math.min(1, (g - 0.3) / 0.7))
+    // na ventania a rajada quase não some entre uma onda e outra
+    const t = Math.max(0, Math.min(1, (g - 0.3 + 0.2 * G) / (0.7 - 0.1 * G)))
     return t * t * (3 - 2 * t)
   }
 
   /** Deslocamento (px) do topo (ou da ponta, se pendurado) agora. */
   sway(s: SwaySpec) {
     const S = this.strength
+    const G = this.gale
     const g = this.gust(s.x, s.y)
-    const osc = Math.sin(this.time * s.freq * Math.PI * 2 * (0.75 + 0.5 * S) + s.phase)
-    if (s.anchor === 'top') return s.amp * (osc * (0.15 + 0.6 * S * (0.5 + g)) + S * g * 0.4)
+    const boost = 1 + 1.35 * G                      // na ventania tudo entorta bem mais
+    const osc = Math.sin(this.time * s.freq * Math.PI * 2 * (0.75 + 0.5 * S + 0.5 * G) + s.phase)
+    if (s.anchor === 'top') return s.amp * boost * (osc * (0.15 + 0.6 * S * (0.5 + g)) + S * g * 0.4)
     // inclina pro lado do vento nas rajadas e oscila em volta disso
-    return s.amp * (S * (0.2 + 0.8 * g) + osc * (0.12 + 0.3 * S) * (0.6 + 0.8 * g))
+    return s.amp * boost * (S * (0.2 + 0.8 * g) + osc * (0.12 + 0.3 * S) * (0.6 + 0.8 * g))
   }
 }
 

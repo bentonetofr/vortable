@@ -129,7 +129,8 @@ export class ZoneAudio {
       if (outdoor) {
         a.forest = this.trees >= 3 ? 0.6 : this.trees ? 0.4 : 0.2
         if (w.rain > 0.5 || w.snow > 0.5) a.forest *= 0.25
-        a.wind = 0.1 + 0.5 * f.wind
+        const gale = Math.max(0, Math.min(1, (f.wind - 0.5) / 0.5))       // ventania: o som do vento sobe bem mais
+        a.wind = Math.min(1, 0.1 + 0.5 * f.wind + 0.4 * gale * gale * (3 - 2 * gale))
         a.rain = rain
         a.storm = storm
         a.snow = w.snow * 0.9

@@ -415,7 +415,7 @@ export class Lighting {
     setActiveWind(this.wind)
     // nuvens: as do tempo (sempre) ou as poucas do céu limpo (se ligadas)
     const cover = outdoor && (wth.cover >= 0.5 || l.clouds !== false) ? wth.cover : 0
-    const cloudSpeed = 10 + 45 * this.wind.strength
+    const cloudSpeed = 10 + 45 * this.wind.strength + 55 * this.wind.gale
     const cloudX = t * cloudSpeed * this.wind.dx, cloudY = t * cloudSpeed * this.wind.dy
     this.weather.update(dt, {
       view: { x: v.x - 32, y: v.y - 32, w: v.w + 64, h: v.h + 64 },
@@ -459,7 +459,7 @@ export class Lighting {
     // manhã/meio-dia/tarde: manchas de sol entre as folhas, andando devagar com o vento
     if (sunnyK > 0.02) {
       const dscale = 2.2
-      const drift = t * (3 + 10 * this.wind.strength)
+      const drift = t * (3 + 10 * this.wind.strength + 14 * this.wind.gale)
       this.dapple.setVisible(true).setPosition(v.x, v.y).setSize(v.w, v.h).setTileScale(dscale).setAlpha(Math.min(1, sunnyK * 0.75))
       this.dapple.tilePositionX = (v.x - drift * this.wind.dx - Math.sin(t * 0.2) * 6) / dscale
       this.dapple.tilePositionY = (v.y - drift * this.wind.dy) / dscale
