@@ -13,7 +13,8 @@ import { Occluders, addObjectSolids, createObjectSprite } from '../world/objects
 import { FenceLayer, fenceSolids } from '../world/fences'
 import { Player, isTyping } from '../world/Player'
 import { Remotes } from '../net/remotes'
-import { NPC_PEER, type NpcForm } from '../net/hub'
+import { NPC_PEER, type NetMount, type NpcForm } from '../net/hub'
+import { HORSE_FEET, HORSE_SPEED, MountButton, RIDER_LIFT, nearestHorse, riderDepthOffset } from '../world/mount'
 import { CINEMA_WIDE, HI_SCALE, baseKey, hiResFront } from '../world/cinema'
 import { RAT_KEY, buildRat } from '../character/rat'
 import { NpcLayer } from '../world/npcs'
@@ -105,6 +106,10 @@ export class WorldScene extends Phaser.Scene {
   /** NPC que o mestre (câmera) controla agora, como se fosse um jogador. */
   private npcCtl: { id: string; player: Player; blob: Phaser.GameObjects.Image; at: number; sent: string; form: NpcForm | null } | null = null
   private hiddenNpcs = ''
+  /** Montado num cavalo (o jogador local): o NPC-cavalo, a chave das texturas dele e o cavaleiro por cima. */
+  private mount: { npc: ZoneNpc; key: string; rider: Phaser.GameObjects.Sprite } | null = null
+  private mounting = false
+  private mountBtn?: MountButton
   /** Quanto andou desde o último passo, e onde estava no quadro anterior. */
 
   constructor() {
@@ -115,6 +120,10 @@ export class WorldScene extends Phaser.Scene {
     // a cena recomeçou com um NPC controlado (troca de zona): a sala deixa de vê-lo como jogador
     if (this.npcCtl && !data.carryNpc) this.cfg?.hub?.unhostNpc(NPC_PEER + this.npcCtl.id)
     this.npcCtl = null
+    this.mount = null
+    this.mounting = false
+    this.mountBtn?.destroy()
+    this.mountBtn = undefined
     this.npcSolids = new Map()
     this.solids = undefined
     this.hiddenNpcs = ''
@@ -241,6 +250,14 @@ export class WorldScene extends Phaser.Scene {
       const off = hub.onTeleport((m) => void this.teleportTo(m.zone, m.x, m.y))
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, off)
     }
+
+    // montaria: o botão aparece perto de um cavalo (e a tecla E faz o mesmo)
+    const mountHost = this.game.canvas.parentElement
+    if (mountHost) {
+      this.mountBtn = new MountButton(mountHost, () => void this.toggleMount())
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => { this.mountBtn?.destroy(); this.mountBtn = undefined })
+    }
+    this.input.keyboard!.on('keydown-E', () => { if (!isTyping()) void this.toggleMount() })
 
     // setas e espaço não rolam a página enquanto se joga (sem prender WASD dos campos de texto)
     const noScroll = (e: KeyboardEvent) => {
@@ -517,6 +534,7 @@ export class WorldScene extends Phaser.Scene {
   private async teleportTo(zoneId: string, x: number, y: number) {
     const player = this.player
     if (!player || this.travelling) return
+    if (this.mount) this.dismount()
     if (zoneId === this.cfg.zone.id) {
       player.sprite.setPosition(x, y)
       this.cameras.main.centerOn(x, y)
@@ -545,9 +563,9 @@ export class WorldScene extends Phaser.Scene {
     this.cfg.appearance = appearance
     try {
       await buildCharacter(this, PLAYER_KEY, this.cfg.assetBase, appearance)
-      this.cfg.hub?.announce(appearance)
+      this.cfg.hub?.announce(appearance, this.mountInfo())
       this.player?.refresh()
-      if (this.player) this.applyHeight(this.player, appearance)
+      if (this.player && !this.mount) this.applyHeight(this.player, appearance)
     } catch (err) {
       console.error('[vortable] aparência não carregou', err)
     }
@@ -625,13 +643,17 @@ export class WorldScene extends Phaser.Scene {
     const player = this.player
     if (!player) return
     player.update()
+    this.updateMount(player)
     this.publish(player)
     this.occluders.update(player.sprite.x, player.sprite.y)
     if (this.travelling) return
 
     const portal = this.portalUnder(player.foot)
     if (!portal) this.armed = true
-    else if (this.armed && portal.to) this.travel(portal)
+    else if (this.armed && portal.to) {
+      if (this.mount) this.dismount()          // a saída não leva o cavalo: desce antes de passar
+      this.travel(portal)
+    }
   }
 
   /** Conta pra sala onde estou: ~10×/s, e só quando mudou (com um sinal de vida por segundo). */
@@ -839,6 +861,7 @@ export class WorldScene extends Phaser.Scene {
     const ids = new Set<string>()
     if (this.npcCtl) ids.add(this.npcCtl.id)
     for (const id of this.cfg.hub?.peers.keys() ?? []) if (id.startsWith(NPC_PEER)) ids.add(id.slice(NPC_PEER.length))
+    for (const id of this.mountedNpcIds()) ids.add(id)
     const key = [...ids].sort().join(',')
     if (key === this.hiddenNpcs) return
     this.hiddenNpcs = key
@@ -891,6 +914,100 @@ export class WorldScene extends Phaser.Scene {
       return
     }
     this.scene.restart({ ...this.cfg, zone, arrival: { portal: to.portal, dir: player.facing }, at: undefined, notice: undefined } satisfies WorldSceneData)
+  }
+
+  // ── Montaria ───────────────────────────────────────────
+
+  /** O que a sala vê de mim montado (nada, se estou a pé). */
+  private mountInfo(): NetMount | undefined {
+    return this.mount ? { appearance: this.mount.npc.appearance, npc: this.mount.npc.id } : undefined
+  }
+
+  /** Cavalos que alguém está montando agora (eu e os outros jogadores): somem do chão. */
+  private mountedNpcIds(): Set<string> {
+    const ids = new Set<string>()
+    if (this.mount) ids.add(this.mount.npc.id)
+    for (const p of this.cfg.hub?.peers.values() ?? []) if (p.hello.mount) ids.add(p.hello.mount.npc)
+    return ids
+  }
+
+  /** Monta no cavalo mais perto, ou desce se já está montado. */
+  private async toggleMount() {
+    const player = this.player
+    if (!player || this.cfg.watch || this.travelling || this.mounting || player.frozen || player.locked) return
+    if (this.mount) { this.dismount(); return }
+    const npc = nearestHorse(this.cfg.zone.npcs ?? [], player.sprite.x, player.sprite.y, this.mountedNpcIds())
+    if (npc) await this.mountOn(npc)
+  }
+
+  private async mountOn(npc: ZoneNpc) {
+    const player = this.player
+    if (!player) return
+    this.mounting = true
+    const key = `char:mount:${npc.id}`
+    try {
+      await buildCharacter(this, key, this.cfg.assetBase, npc.appearance)
+    } catch (err) {
+      console.error('[vortable] cavalo não carregou', err)
+      this.mounting = false
+      return
+    }
+    this.mounting = false
+    if (!this.sys.isActive() || this.player !== player || this.mount) return
+    const rider = this.add.sprite(player.sprite.x, player.sprite.y, `${PLAYER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
+    this.mount = { npc, key, rider }
+    // o jogador passa a ser o cavalo (mais rápido e mais comprido); o boneco dele vai por cima
+    player.setSkin(key)
+    player.setHeight(1)
+    player.setFeetBox(HORSE_FEET.w, HORSE_FEET.h)
+    player.speedScale = HORSE_SPEED
+    player.sprite.setPosition(npc.x, npc.y)
+    this.blob?.setScale(1.3, 0.8)
+    this.syncHiddenNpcs()
+    this.cfg.hub?.announce(this.cfg.appearance, this.mountInfo())
+  }
+
+  /** Desce: o cavalo fica onde estou (todos veem) e o boneco dá uns passos à frente. */
+  private dismount() {
+    const m = this.mount
+    const player = this.player
+    if (!m || !player) return
+    this.mount = null
+    const s = player.sprite
+    const dir = player.facing
+    const hx = Math.round(s.x)
+    const hy = Math.round(s.y)
+    m.rider.destroy()
+    player.setSkin(PLAYER_KEY)
+    this.applyHeight(player, this.cfg.appearance)
+    player.setFeetBox(18, 10)
+    player.speedScale = 1
+    this.blob?.setScale(0.75, 0.6)
+    this.applyNpcMove({ id: m.npc.id, x: hx, y: hy, dir })
+    const step = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir]
+    s.setPosition(hx + step[0] * 30, hy + step[1] * 30)
+    this.syncHiddenNpcs()
+    const hub = this.cfg.hub
+    hub?.moveNpc({ zone: this.cfg.zone.id, id: m.npc.id, x: hx, y: hy, dir })
+    hub?.announce(this.cfg.appearance)
+  }
+
+  /** Cada quadro: o cavaleiro acompanha o cavalo, e o botão de montar/desmontar aparece quando faz sentido. */
+  private updateMount(player: Player) {
+    const m = this.mount
+    if (m) {
+      const s = player.sprite
+      const hs = this.cfg.appearance.height ?? 1
+      m.rider.setScale(hs).setPosition(s.x, s.y - RIDER_LIFT).setDepth(s.depth + riderDepthOffset(player.facing)).setVisible(s.visible)
+      const key = `${PLAYER_KEY}:${player.animName}:${player.facing}`
+      if (this.anims.exists(key)) m.rider.anims.play(key, true)
+    }
+    const btn = this.mountBtn
+    if (!btn) return
+    if (this.travelling || this.mounting || player.frozen || player.locked) { btn.hide(); return }
+    if (m) { btn.show('Desmontar'); return }
+    const near = nearestHorse(this.cfg.zone.npcs ?? [], player.sprite.x, player.sprite.y, this.mountedNpcIds())
+    if (near) btn.show('Montar'); else btn.hide()
   }
 
   private toast(msg: string) {

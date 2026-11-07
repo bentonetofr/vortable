@@ -28,7 +28,9 @@ export type NetAnim = 'idle' | 'walk' | 'run'
  */
 /** Forma do NPC controlado: `rat` = o mestre o transformou num rato. */
 export type NpcForm = 'rat'
-export interface NetHello { t: 'hello'; id: string; name: string; appearance: Appearance; npc?: boolean; showName?: boolean; form?: NpcForm }
+/** Quem está montado: o desenho do cavalo e o id do NPC-cavalo (que some do chão enquanto alguém monta nele). */
+export interface NetMount { appearance: Appearance; npc: string }
+export interface NetHello { t: 'hello'; id: string; name: string; appearance: Appearance; npc?: boolean; showName?: boolean; form?: NpcForm; mount?: NetMount }
 /**
  * `from`: o NPC mudou de zona (saiu dela); `npc`: os dados dele pra quem ainda não o tem na zona de destino.
  */
@@ -83,8 +85,11 @@ export function parseNet(raw: unknown): NetMsg | null {
     case 'hello': {
       const a = m.appearance as Appearance | undefined
       if (typeof m.id !== 'string' || !m.id || !a || a.version !== 2 || typeof a.slots !== 'object') return null
+      const mt = m.mount as { appearance?: Appearance; npc?: unknown } | undefined
+      const mount: NetMount | undefined = mt && typeof mt.npc === 'string' && mt.npc && mt.appearance && mt.appearance.version === 2 && typeof mt.appearance.slots === 'object'
+        ? { appearance: mt.appearance, npc: mt.npc.slice(0, 80) } : undefined
       return {
-        t: 'hello', id: m.id, name: typeof m.name === 'string' ? m.name.slice(0, 60) : 'Jogador', appearance: a,
+        t: 'hello', id: m.id, name: typeof m.name === 'string' ? m.name.slice(0, 60) : 'Jogador', appearance: a, ...(mount ? { mount } : {}),
         ...(m.id.startsWith(NPC_PEER) ? { npc: true, showName: m.showName === true, ...(m.form === 'rat' ? { form: 'rat' as const } : {}) } : {}),
       }
     }
@@ -172,8 +177,8 @@ export class NetHub {
   constructor(readonly link: NetLink) {}
 
   /** Diz pra sala quem eu sou (e, na primeira vez, pede que todos digam quem são). */
-  announce(appearance: Appearance) {
-    this.hello = { t: 'hello', id: this.link.selfId, name: this.link.name, appearance }
+  announce(appearance: Appearance, mount?: NetMount) {
+    this.hello = { t: 'hello', id: this.link.selfId, name: this.link.name, appearance, ...(mount ? { mount } : {}) }
     this.link.send(this.hello)
     if (!this.asked) {
       this.asked = true
@@ -217,7 +222,7 @@ export class NetHub {
 
   /** O nome mudou (o NetLink.name é lido de novo): reanuncia o mesmo boneco com o nome novo. */
   rename() {
-    if (this.hello) this.announce(this.hello.appearance)
+    if (this.hello) this.announce(this.hello.appearance, this.hello.mount)
   }
 
   /** A rede acabou de abrir (ou reabriu): conta quem sou e pergunta quem está aí. */
