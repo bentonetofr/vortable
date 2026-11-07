@@ -10,7 +10,7 @@ import { layerDir, loadCharacterData, type CharItem, type CharacterData } from '
 import { PROC_DEFS, paintProc, type ProcDef } from './proc'
 import { reshapeSheet } from './reshape'
 import { removeArm } from './arm'
-import { sitSheet } from './pose'
+import { ridingSheet, sitSheet } from './pose'
 import { applyStreak, streakSpec, STREAK_SLOT } from './streak'
 import type { Appearance, AppearanceItem, Dir } from '../types'
 
@@ -174,6 +174,7 @@ function layersOf(data: CharacterData, assetBase: string, a: Appearance, anim: A
 export async function composeAnim(assetBase: string, a: Appearance, anim: AnimName, only?: string) {
   const out = await composeStanding(assetBase, a, anim, only)
   if (a.pose === 'sitting' && !only) sitSheet(out, anim === 'idle' ? out : await composeStanding(assetBase, a, 'idle'), ANIMS[anim].frames)
+  if (a.pose === 'riding' && !only) ridingSheet(out, anim === 'idle' ? out : await composeStanding(assetBase, a, 'idle'), ANIMS[anim].frames)
   return out
 }
 

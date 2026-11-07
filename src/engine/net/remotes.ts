@@ -41,6 +41,8 @@ interface Avatar {
   playing: string
   /** Montado num cavalo: a chave das texturas do cavalo, o desenho dele (assinatura) e o cavaleiro por cima. */
   mountKey: string
+  /** Texturas do cavaleiro parado (pose `riding`). */
+  riderKey: string
   mountSig: string
   mounting: boolean
   mounted: boolean
@@ -82,7 +84,7 @@ export class Remotes {
         a = {
           id, texKey: `char:r:${id}`, sig: '', appearance: peer.hello.appearance, building: false,
           sprite: null, shadow: null, label: null, name: peer.hello.name, showLabel: true, rat: false, hs: 1, state: null, stateAt: 0, placed: false, playing: '',
-          mountKey: `char:rm:${id}`, mountSig: '', mounting: false, mounted: false, rider: null, riderPlaying: '',
+          mountKey: `char:rm:${id}`, riderKey: `char:rr:${id}`, mountSig: '', mounting: false, mounted: false, rider: null, riderPlaying: '',
         }
         this.avatars.set(id, a)
       }
@@ -91,8 +93,8 @@ export class Remotes {
       if (a.label && a.label.text !== a.name) a.label.setText(a.name)
       if (peer.state && peer.state !== a.state) { a.state = peer.state; a.stateAt = now }
       if (a.sig !== sig && !a.building) void this.build(a, peer.hello.appearance, sig, rat)
-      const msig = peer.hello.mount ? JSON.stringify(peer.hello.mount.appearance) : ''
-      if (a.mountSig !== msig && !a.mounting) void this.buildMount(a, peer.hello.mount?.appearance ?? null, msig)
+      const msig = peer.hello.mount ? JSON.stringify(peer.hello.mount.appearance) + '|' + JSON.stringify(peer.hello.appearance) : ''
+      if (a.mountSig !== msig && !a.mounting) void this.buildMount(a, peer.hello.mount?.appearance ?? null, peer.hello.appearance, msig)
     }
     // saiu
     for (const [id, a] of this.avatars) {
@@ -125,10 +127,10 @@ export class Remotes {
       }
       // o cavaleiro, por cima do cavalo (atrás dele só quando olha pra frente)
       if (a.mounted) {
-        if (!a.rider) a.rider = this.scene.add.sprite(0, 0, `${a.texKey}:idle`, 0).setOrigin(0.5, 62 / 64)
+        if (!a.rider) a.rider = this.scene.add.sprite(0, 0, `${a.riderKey}:idle`, 0).setOrigin(0.5, 62 / 64)
         const hs = a.appearance.height ?? 1
         a.rider.setScale(hs).setPosition(sprite.x, sprite.y - RIDER_LIFT).setDepth(sprite.depth + riderDepthOffset(state.dir))
-        const rkey = `${a.texKey}:${state.anim}:${state.dir}`
+        const rkey = `${a.riderKey}:idle:${state.dir}`
         if (a.riderPlaying !== rkey && this.scene.anims.exists(rkey)) {
           a.rider.anims.play(rkey, true)
           a.riderPlaying = rkey
@@ -172,10 +174,13 @@ export class Remotes {
   }
 
   /** Subiu (ou desceu) de um cavalo: monta as texturas dele e troca o desenho do boneco. */
-  private async buildMount(a: Avatar, horse: Appearance | null, sig: string) {
+  private async buildMount(a: Avatar, horse: Appearance | null, rider: Appearance, sig: string) {
     a.mounting = true
     try {
-      if (horse) await buildCharacter(this.scene, a.mountKey, this.assetBase, horse)
+      if (horse) {
+        await buildCharacter(this.scene, a.mountKey, this.assetBase, horse)
+        await buildCharacter(this.scene, a.riderKey, this.assetBase, { ...rider, pose: 'riding' })      // o cavaleiro parado em cima
+      }
     } catch (err) {
       console.error('[vortable] cavalo de outro jogador não carregou', err)
       a.mounting = false

@@ -71,6 +71,8 @@ export interface WorldSceneData {
 }
 
 const PLAYER_KEY = 'char:me'
+/** O boneco parado em cima do cavalo (pose `riding`: as pernas não balançam). */
+const RIDER_KEY = 'char:me:riding'
 const FADE_MS = 220
 /** Quanto a câmera anda até o jogador por quadro (0–1). */
 const FOLLOW_LERP = 0.15
@@ -563,6 +565,7 @@ export class WorldScene extends Phaser.Scene {
     this.cfg.appearance = appearance
     try {
       await buildCharacter(this, PLAYER_KEY, this.cfg.assetBase, appearance)
+      if (this.mount) await buildCharacter(this, RIDER_KEY, this.cfg.assetBase, { ...appearance, pose: 'riding' })
       this.cfg.hub?.announce(appearance, this.mountInfo())
       this.player?.refresh()
       if (this.player && !this.mount) this.applyHeight(this.player, appearance)
@@ -947,6 +950,7 @@ export class WorldScene extends Phaser.Scene {
     const key = `char:mount:${npc.id}`
     try {
       await buildCharacter(this, key, this.cfg.assetBase, npc.appearance)
+      await buildCharacter(this, RIDER_KEY, this.cfg.assetBase, { ...this.cfg.appearance, pose: 'riding' })
     } catch (err) {
       console.error('[vortable] cavalo não carregou', err)
       this.mounting = false
@@ -954,7 +958,7 @@ export class WorldScene extends Phaser.Scene {
     }
     this.mounting = false
     if (!this.sys.isActive() || this.player !== player || this.mount) return
-    const rider = this.add.sprite(player.sprite.x, player.sprite.y, `${PLAYER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
+    const rider = this.add.sprite(player.sprite.x, player.sprite.y, `${RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
     this.mount = { npc, key, rider }
     // o jogador passa a ser o cavalo (mais rápido e mais comprido); o boneco dele vai por cima
     player.setSkin(key)
@@ -999,7 +1003,7 @@ export class WorldScene extends Phaser.Scene {
       const s = player.sprite
       const hs = this.cfg.appearance.height ?? 1
       m.rider.setScale(hs).setPosition(s.x, s.y - RIDER_LIFT).setDepth(s.depth + riderDepthOffset(player.facing)).setVisible(s.visible)
-      const key = `${PLAYER_KEY}:${player.animName}:${player.facing}`
+      const key = `${RIDER_KEY}:idle:${player.facing}`
       if (this.anims.exists(key)) m.rider.anims.play(key, true)
     }
     const btn = this.mountBtn
