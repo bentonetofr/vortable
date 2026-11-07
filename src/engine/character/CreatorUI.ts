@@ -320,7 +320,7 @@ export class CreatorUI {
   private renderRows() {
     const keep = this.rowsEl.scrollTop
     const rows: Node[] = []
-    if (this.group === 'Corpo') rows.push(this.bodyRow(), ...this.shapeRows(), this.heightRow(), this.poseRow(), this.skinRow())
+    if (this.group === 'Corpo') rows.push(this.bodyRow(), ...this.shapeRows(), this.heightRow(), this.poseRow(), this.armRow(), this.skinRow())
     for (const s of this.slotsOfGroup()) rows.push(this.slotRow(s))
     this.rowsEl.replaceChildren(...rows)
     this.rowsEl.scrollTop = keep
@@ -400,6 +400,16 @@ export class CreatorUI {
     return this.choiceRow('Pose', ['Em pé', 'Sentado'], this.appearance.pose === 'sitting' ? 1 : 0, (i) => this.update((x) => {
       if (i === 1) x.pose = 'sitting'
       else delete x.pose
+    }))
+  }
+
+  /** Braço: os dois, ou sem o direito, ou sem o esquerdo (do personagem, não da tela). */
+  private armRow() {
+    const m = this.appearance.missingArm
+    return this.choiceRow('Braços', ['Os dois', 'Sem o direito', 'Sem o esquerdo'], m === 'right' ? 1 : m === 'left' ? 2 : 0, (i) => this.update((x) => {
+      if (i === 1) x.missingArm = 'right'
+      else if (i === 2) x.missingArm = 'left'
+      else delete x.missingArm
     }))
   }
 

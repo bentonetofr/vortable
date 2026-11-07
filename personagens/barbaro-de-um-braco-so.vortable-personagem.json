@@ -1,0 +1,29 @@
+{
+  "format": "vortable-character",
+  "version": 1,
+  "characters": [
+    {
+      "name": "Bárbaro de um braço só",
+      "appearance": {
+        "version": 2,
+        "body": "muscular",
+        "skin": "light",
+        "slots": {
+          "body": { "id": "body/body" },
+          "head": { "id": "head/heads/human/heads_human_male" },
+          "eyebrows": { "id": "head/eyebrows/eyebrows_thick", "colors": { "color": "raven" } },
+          "expression": { "id": "head/faces/face_angry2" },
+          "hair": { "id": "hair/short/hair_messy2", "colors": { "color": "raven" } },
+          "overalls": { "id": "torso/aprons/torso_aprons_suspenders", "variant": "leather" },
+          "legs": { "id": "legs/pants/legs_pants", "colors": { "color": "tan" } },
+          "shoes": { "id": "feet/boots/feet_boots_fold", "colors": { "color": "walnut" } },
+          "neck": { "id": "headwear/neck/neck_necklace_simple", "variant": "iron" },
+          "shoulders": { "id": "arms/shoulders/shoulders_mantal", "colors": { "color": "espresso" } },
+          "arms": { "id": "arms/wrists/arms_bracers", "colors": { "color": "saddle" } },
+          "sash": { "id": "torso/waist/obi/belt_obi", "variant": "red" }
+        },
+        "missingArm": "right"
+      }
+    }
+  ]
+}

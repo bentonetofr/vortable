@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prova de personagem (dev)</title>
+    <style>
+      body { margin: 0; padding: 12px; background: #1a1714; color: #e8dcc4; font: 13px system-ui, sans-serif; }
+      textarea { width: 100%; height: 120px; background: #0e0c0a; color: #e8dcc4; border: 1px solid #4a3f30; font: 12px monospace; }
+      button { background: #2c261e; color: #e8dcc4; border: 1px solid #5a4c38; border-radius: 4px; padding: 4px 10px; cursor: pointer; margin: 4px 4px 4px 0; }
+      .sheet { display: grid; gap: 2px; margin: 8px 0 18px; }
+      .sheet canvas { image-rendering: pixelated; background: #5d8a4c; display: block; }
+      .gal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+      .gal figure { margin: 0; text-align: center; font-size: 11px; max-width: 150px; }
+      .gal canvas { image-rendering: pixelated; background: #5d8a4c; display: block; margin: 0 auto 2px; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <button id="rodar">Mostrar</button>
+      <label>escala <input id="esc" type="number" value="5" min="1" max="12" style="width:50px" /></label>
+      <label>animação <select id="anim"><option>idle</option><option>walk</option><option>run</option></select></label>
+      <label><input id="grade" type="checkbox" /> grade de 8 px</label>
+      <label>galeria do espaço <input id="slot" placeholder="ex.: shoulders" style="width:120px" /></label>
+      <button id="gal">Galeria</button>
+    </div>
+    <textarea id="json" spellcheck="false"></textarea>
+    <div id="out"></div>
+    <script type="module" src="/src/dev/prova.ts"></script>
+  </body>
+</html>

@@ -9,6 +9,7 @@ import Phaser from 'phaser'
 import { layerDir, loadCharacterData, type CharItem, type CharacterData } from './catalog'
 import { PROC_DEFS, paintProc, type ProcDef } from './proc'
 import { reshapeSheet } from './reshape'
+import { removeArm } from './arm'
 import { sitSheet } from './pose'
 import { applyStreak, streakSpec, STREAK_SLOT } from './streak'
 import type { Appearance, AppearanceItem, Dir } from '../types'
@@ -231,6 +232,11 @@ async function composeStanding(assetBase: string, a: Appearance, anim: AnimName,
     } else octx.drawImage(sheet, 0, 0)
     if (l.slot === 'head') headData = sheet.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, sheet.width, sheet.height)
   })
+  // braço faltando: apaga o braço do desenho pronto (a folha do corpo sozinho diz onde ele está), antes do porte
+  if (!only && a.missingArm && a.slots.body) {
+    const body = await composeStanding(assetBase, { version: 2, body: a.body, skin: a.skin, slots: { body: a.slots.body } }, anim, 'body')
+    removeArm(out, body, a.missingArm, frames)
+  }
   // porte (peito, bunda, peso): ajusta o desenho pronto, roupa junto (as miniaturas de um espaço só ficam como estão)
   if (!only) reshapeSheet(out, a, frames)
   return out

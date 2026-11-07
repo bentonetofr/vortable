@@ -221,7 +221,7 @@ export function normalizeAppearance(data: CharacterData, a: Appearance): Appeara
   const hips = a.body === 'female' ? lv(a.shape?.hips, -2) : 0
   const weight = a.body === 'muscular' ? 0 : lv(a.shape?.weight)
   const shape = bust || hips || weight ? { ...(bust ? { bust } : {}), ...(hips ? { hips } : {}), ...(weight ? { weight } : {}) } : undefined
-  return { version: 2, body: a.body, skin, slots, ...(height ? { height } : {}), ...(shape ? { shape } : {}), ...(a.pose === 'sitting' ? { pose: 'sitting' as const } : {}) }
+  return { version: 2, body: a.body, skin, slots, ...(height ? { height } : {}), ...(shape ? { shape } : {}), ...(a.pose === 'sitting' ? { pose: 'sitting' as const } : {}), ...(a.missingArm === 'left' || a.missingArm === 'right' ? { missingArm: a.missingArm } : {}) }
 }
 
 /** A cabeça que vale (a escolhida, já conferida) — as expressões olham pra ela. */
