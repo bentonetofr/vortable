@@ -53,12 +53,21 @@ const lum = (d: Uint8ClampedArray, i: number) => d[i] * 0.299 + d[i + 1] * 0.587
  * Apaga o braço de `sheet` (frames colunas × 4 linhas de quadros de 64), no lugar. `body` é a folha do corpo
  * sozinho, do mesmo tamanho, que diz onde o braço está.
  */
-export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, missing: MissingArm, frames: number) {
+export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, missing: MissingArm, frames: number, lower?: HTMLCanvasElement) {
   const W = sheet.width
   const sctx = sheet.getContext('2d', { willReadFrequently: true })!
   const out = sctx.getImageData(0, 0, sheet.width, sheet.height)
   const b = body.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, body.width, body.height).data
+  // As peças de baixo (calça, bota, faixa...) passam pelas mesmas colunas do braço: onde o braço sai, elas voltam.
+  const low = lower?.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, lower.width, lower.height).data
   let changed = false
+  /** Apaga um pixel do braço; se havia uma peça de baixo ali, ela fica. */
+  const erase = (i: number) => {
+    if (low && low[i + 3] > 0) {
+      out.data[i] = low[i]; out.data[i + 1] = low[i + 1]; out.data[i + 2] = low[i + 2]; out.data[i + 3] = low[i + 3]
+    } else out.data[i + 3] = 0
+    changed = true
+  }
 
   for (let row = 0; row < 4; row++) {
     const edge = armEdge(missing, row)
@@ -82,7 +91,7 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
             const from = edge === 'l' ? 0 : hi + 1 + keep
             const to = edge === 'l' ? lo - 1 - keep : FRAME - 1
             for (let x = from; x <= to; x++) {
-              if (out.data[px(x, y) + 3] !== 0) { out.data[px(x, y) + 3] = 0; changed = true }
+              if (out.data[px(x, y) + 3] !== 0) erase(px(x, y))
             }
           }
           continue
@@ -112,10 +121,7 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
         if (light < MIN_ARM || light > MAX_ARM || x < 0 || x >= FRAME) { if (last >= 0 && ++misses > MAX_MISSES) break; continue }
         if (edge0 < 0) edge0 = start
         misses = 0
-        for (let xx = start; xx !== x; xx += dir) {
-          out.data[px(xx, y) + 3] = 0
-          changed = true
-        }
+        for (let xx = start; xx !== x; xx += dir) erase(px(xx, y))
         last = y
       }
       // sobras: o contorno de baixo da mão (uma tira escura solta, sem nada de claro) nas duas linhas logo abaixo
@@ -129,7 +135,7 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
         while (x >= 0 && x < FRAME && b[px(x, y) + 3] > 0 && lum(b, px(x, y)) <= outline && n <= MAX_ARM) { x += dir; n++ }
         // só vale se for uma tira só de contorno, que termina num buraco (não é o tronco)
         if (n < 1 || n > MAX_ARM || x < 0 || x >= FRAME || b[px(x, y) + 3] !== 0) continue
-        for (let xx = start; xx !== x; xx += dir) { out.data[px(xx, y) + 3] = 0; changed = true }
+        for (let xx = start; xx !== x; xx += dir) erase(px(xx, y))
       }
     }
   }

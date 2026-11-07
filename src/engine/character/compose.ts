@@ -235,7 +235,10 @@ async function composeStanding(assetBase: string, a: Appearance, anim: AnimName,
   // braço faltando: apaga o braço do desenho pronto (a folha do corpo sozinho diz onde ele está), antes do porte
   if (!only && a.missingArm && a.slots.body) {
     const body = await composeStanding(assetBase, { version: 2, body: a.body, skin: a.skin, slots: { body: a.slots.body } }, anim, 'body')
-    removeArm(out, body, a.missingArm, frames)
+    // as peças de baixo, sozinhas: onde o braço sai, a calça e a bota que estavam ali voltam
+    const lowerSlots = Object.fromEntries(['legs', 'shoes', 'socks', 'apron', 'sash', 'belt', 'dress'].filter((k) => a.slots[k]).map((k) => [k, a.slots[k]]))
+    const lower = Object.keys(lowerSlots).length ? await composeStanding(assetBase, { version: 2, body: a.body, skin: a.skin, slots: lowerSlots }, anim) : undefined
+    removeArm(out, body, a.missingArm, frames, lower)
   }
   // porte (peito, bunda, peso): ajusta o desenho pronto, roupa junto (as miniaturas de um espaço só ficam como estão)
   if (!only) reshapeSheet(out, a, frames)
