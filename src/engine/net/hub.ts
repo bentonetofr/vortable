@@ -29,7 +29,7 @@ export type NetAnim = 'idle' | 'walk' | 'run'
 /** Forma do NPC controlado: `rat` = o mestre o transformou num rato. */
 export type NpcForm = 'rat'
 /** Quem está montado: o desenho do cavalo e o id do NPC-cavalo (que some do chão enquanto alguém monta nele). */
-export interface NetMount { appearance: Appearance; npc: string }
+export interface NetMount { appearance: Appearance; npc: string; /** 'back' = na garupa (atrás de quem conduz o cavalo). Sem ele, quem conduz. */ seat?: 'back' }
 export interface NetHello { t: 'hello'; id: string; name: string; appearance: Appearance; npc?: boolean; showName?: boolean; form?: NpcForm; mount?: NetMount }
 /**
  * `from`: o NPC mudou de zona (saiu dela); `npc`: os dados dele pra quem ainda não o tem na zona de destino.
@@ -85,9 +85,9 @@ export function parseNet(raw: unknown): NetMsg | null {
     case 'hello': {
       const a = m.appearance as Appearance | undefined
       if (typeof m.id !== 'string' || !m.id || !a || a.version !== 2 || typeof a.slots !== 'object') return null
-      const mt = m.mount as { appearance?: Appearance; npc?: unknown } | undefined
+      const mt = m.mount as { appearance?: Appearance; npc?: unknown; seat?: unknown } | undefined
       const mount: NetMount | undefined = mt && typeof mt.npc === 'string' && mt.npc && mt.appearance && mt.appearance.version === 2 && typeof mt.appearance.slots === 'object'
-        ? { appearance: mt.appearance, npc: mt.npc.slice(0, 80) } : undefined
+        ? { appearance: mt.appearance, npc: mt.npc.slice(0, 80), ...(mt.seat === 'back' ? { seat: 'back' as const } : {}) } : undefined
       return {
         t: 'hello', id: m.id, name: typeof m.name === 'string' ? m.name.slice(0, 60) : 'Jogador', appearance: a, ...(mount ? { mount } : {}),
         ...(m.id.startsWith(NPC_PEER) ? { npc: true, showName: m.showName === true, ...(m.form === 'rat' ? { form: 'rat' as const } : {}) } : {}),
@@ -192,8 +192,8 @@ export class NetHub {
   }
 
   /** Mestre: começa a controlar um NPC (a sala o vê como um jogador de id `npc:<id>`). */
-  hostNpc(npc: { id: string; name: string; appearance: Appearance; showName: boolean; form?: NpcForm }) {
-    const hello: NetHello = { t: 'hello', id: NPC_PEER + npc.id, name: npc.name, appearance: npc.appearance, npc: true, showName: npc.showName, ...(npc.form ? { form: npc.form } : {}) }
+  hostNpc(npc: { id: string; name: string; appearance: Appearance; showName: boolean; form?: NpcForm; mount?: NetMount }) {
+    const hello: NetHello = { t: 'hello', id: NPC_PEER + npc.id, name: npc.name, appearance: npc.appearance, npc: true, showName: npc.showName, ...(npc.form ? { form: npc.form } : {}), ...(npc.mount ? { mount: npc.mount } : {}) }
     this.hosted.set(hello.id, hello)
     this.link.send(hello)
   }

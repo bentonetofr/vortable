@@ -9,7 +9,7 @@ import { buildCharacter } from '../character/compose'
 import { buildRat } from '../character/rat'
 import { BLOB } from '../world/lighting'
 import { RIDER_LIFT, riderDepthOffset } from '../world/mount'
-import type { Appearance } from '../types'
+import type { Appearance, Dir } from '../types'
 import type { NetHub, NetState } from './hub'
 
 /** Quão rápido o boneco alcança a posição recebida (maior = mais colado). */
@@ -18,6 +18,19 @@ const SMOOTH = 14
 const SNAP_DIST = 160
 /** Sem notícias há tanto tempo, o boneco some (conexão caiu sem avisar). */
 const STALE_MS = 8000
+
+/** Onde está quem conduz um cavalo (pra quem vai na garupa se posicionar). */
+export interface DriverInfo { x: number; y: number; dir: Dir; depth: number }
+
+/** Deslocamento do cavaleiro da garupa em relação ao do cavalo, por direção: [x, y, profundidade extra]. */
+export function pillionOffset(dir: Dir): [number, number, number] {
+  switch (dir) {
+    case 'down': return [0, -4, -0.1]
+    case 'up': return [0, 3, 0.3]
+    case 'left': return [6, -1, 0.1]
+    default: return [-6, -1, 0.1]
+  }
+}
 
 interface Avatar {
   id: string
@@ -46,6 +59,9 @@ interface Avatar {
   mountSig: string
   mounting: boolean
   mounted: boolean
+  /** Na garupa: só o cavaleiro parado aparece, atrás de quem conduz o cavalo (`mountNpc`). */
+  pillion: boolean
+  mountNpc: string
   rider: Phaser.GameObjects.Sprite | null
   riderPlaying: string
 }
@@ -58,8 +74,22 @@ export class Remotes {
     private hub: NetHub,
     private assetBase: string,
     private zoneId: string,
+    /** Quem conduz o cavalo `npcId` é o jogador desta tela? Devolve onde ele está (pra quem vai na garupa dele). */
+    private localDriver?: (npcId: string) => DriverInfo | null,
   ) {
     scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.destroy())
+  }
+
+  /** Onde está (e pra onde olha) quem conduz o cavalo `npcId`: ele mesmo, aqui, ou um jogador da sala. */
+  driverOf(npcId: string): DriverInfo | null {
+    const mine = this.localDriver?.(npcId)
+    if (mine) return mine
+    for (const b of this.avatars.values()) {
+      if (b.mountNpc === npcId && b.mounted && !b.pillion && b.sprite && b.state && b.state.zone === this.zoneId) {
+        return { x: b.sprite.x, y: b.sprite.y, dir: b.state.dir, depth: b.sprite.depth }
+      }
+    }
+    return null
   }
 
   /** Sprites visíveis agora (pra sombra do sol). */
@@ -84,7 +114,7 @@ export class Remotes {
         a = {
           id, texKey: `char:r:${id}`, sig: '', appearance: peer.hello.appearance, building: false,
           sprite: null, shadow: null, label: null, name: peer.hello.name, showLabel: true, rat: false, hs: 1, state: null, stateAt: 0, placed: false, playing: '',
-          mountKey: `char:rm:${id}`, riderKey: `char:rr:${id}`, mountSig: '', mounting: false, mounted: false, rider: null, riderPlaying: '',
+          mountKey: `char:rm:${id}`, riderKey: `char:rr:${id}`, mountSig: '', mounting: false, mounted: false, pillion: false, mountNpc: '', rider: null, riderPlaying: '',
         }
         this.avatars.set(id, a)
       }
@@ -93,8 +123,10 @@ export class Remotes {
       if (a.label && a.label.text !== a.name) a.label.setText(a.name)
       if (peer.state && peer.state !== a.state) { a.state = peer.state; a.stateAt = now }
       if (a.sig !== sig && !a.building) void this.build(a, peer.hello.appearance, sig, rat)
-      const msig = peer.hello.mount ? JSON.stringify(peer.hello.mount.appearance) + '|' + JSON.stringify(peer.hello.appearance) : ''
-      if (a.mountSig !== msig && !a.mounting) void this.buildMount(a, peer.hello.mount?.appearance ?? null, peer.hello.appearance, msig)
+      const back = peer.hello.mount?.seat === 'back'
+      a.mountNpc = peer.hello.mount?.npc ?? ''
+      const msig = peer.hello.mount ? (back ? 'garupa|' : '') + JSON.stringify(peer.hello.mount.appearance) + '|' + JSON.stringify(peer.hello.appearance) : ''
+      if (a.mountSig !== msig && !a.mounting) void this.buildMount(a, peer.hello.mount?.appearance ?? null, peer.hello.appearance, msig, back)
     }
     // saiu
     for (const [id, a] of this.avatars) {
@@ -111,6 +143,12 @@ export class Remotes {
       label.setVisible(here && a.showLabel)
       a.rider?.setVisible(here)
       if (!here) { a.placed = false; continue }
+      if (a.pillion) {                                          // na garupa: só o cavaleiro, atrás de quem conduz
+        sprite.setVisible(false)
+        shadow.setVisible(false)
+        this.placePillion(a, state)
+        continue
+      }
       if (!a.placed || Phaser.Math.Distance.Between(sprite.x, sprite.y, state.x, state.y) > SNAP_DIST) {
         sprite.setPosition(state.x, state.y)
         a.placed = true
@@ -174,10 +212,27 @@ export class Remotes {
   }
 
   /** Subiu (ou desceu) de um cavalo: monta as texturas dele e troca o desenho do boneco. */
-  private async buildMount(a: Avatar, horse: Appearance | null, rider: Appearance, sig: string) {
+  /** O cavaleiro da garupa: no lugar de quem conduz, deslocado pra trás e um pouco mais alto. */
+  private placePillion(a: Avatar, state: NetState) {
+    const d = this.driverOf(a.mountNpc) ?? { x: state.x, y: state.y, dir: state.dir, depth: state.y }
+    if (!a.rider) a.rider = this.scene.add.sprite(0, 0, `${a.riderKey}:idle`, 0).setOrigin(0.5, 62 / 64)
+    const [ox, oy, od] = pillionOffset(d.dir)
+    const hs = a.appearance.height ?? 1
+    a.rider.setScale(hs).setPosition(d.x + ox, d.y - RIDER_LIFT + oy).setDepth(d.depth + od).setVisible(true)
+    const rkey = `${a.riderKey}:idle:${d.dir}`
+    if (a.riderPlaying !== rkey && this.scene.anims.exists(rkey)) {
+      a.rider.anims.play(rkey, true)
+      a.riderPlaying = rkey
+    }
+    a.label?.setPosition(d.x + ox, d.y - 66 * hs - RIDER_LIFT + oy - 2).setDepth(1e8)
+  }
+
+  private async buildMount(a: Avatar, horse: Appearance | null, rider: Appearance, sig: string, back = false) {
     a.mounting = true
     try {
-      if (horse) {
+      if (horse && back) {
+        await buildCharacter(this.scene, a.riderKey, this.assetBase, { ...rider, pose: 'riding' })
+      } else if (horse) {
         await buildCharacter(this.scene, a.mountKey, this.assetBase, horse)
         await buildCharacter(this.scene, a.riderKey, this.assetBase, { ...rider, pose: 'riding' })      // o cavaleiro parado em cima
       }
@@ -191,14 +246,16 @@ export class Remotes {
     if (!this.scene.sys.isActive() || this.avatars.get(a.id) !== a) return
     a.mountSig = sig
     a.mounted = !!horse
+    a.pillion = !!horse && back
     a.playing = ''
     a.riderPlaying = ''
-    if (!horse) { a.rider?.destroy(); a.rider = null }
+    if (!horse || back) { if (!horse) { a.rider?.destroy(); a.rider = null } }
     if (a.sprite) {
-      a.sprite.setTexture(`${a.mounted ? a.mountKey : a.texKey}:idle`, 0)
-      a.hs = a.mounted ? 1 : a.appearance.height ?? 1
+      const horsed = a.mounted && !a.pillion
+      a.sprite.setTexture(`${horsed ? a.mountKey : a.texKey}:idle`, 0)
+      a.hs = horsed ? 1 : a.appearance.height ?? 1
       a.sprite.setScale(a.hs)
-      a.shadow?.setScale(a.mounted ? 1.3 : 0.75 * a.hs, a.mounted ? 0.8 : 0.6 * a.hs)
+      a.shadow?.setScale(horsed ? 1.3 : 0.75 * a.hs, horsed ? 0.8 : 0.6 * a.hs)
     }
   }
 
