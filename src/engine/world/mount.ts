@@ -1,5 +1,5 @@
 // ────────────────────────────────────────────────────────
-// Montaria: um NPC cujo corpo é o cavalo (`tlou/body/cavalo`) pode ser montado por quem joga. Perto dele aparece um botão
+// Montaria: um NPC cujo corpo é o cavalo (`tlou/body/cavalo`) ou o lobo gigante (`tlou/body/lobo`) pode ser montado por quem joga. Perto dele aparece um botão
 // "Montar" (no PC e, como botão solto, no celular; a tecla E faz o mesmo). Montado, o jogador controla o cavalo (mais
 // rápido) e o boneco dele aparece por cima, sentado na garupa. A conta toda do desenho mora aqui: quem monta, quem vê
 // os outros montados e o botão.
@@ -19,8 +19,23 @@ export const RIDER_LIFT = 17
 /** Caixa dos pés do cavalo (px do mundo): mais comprida que a do boneco. */
 export const HORSE_FEET = { w: 30, h: 12 }
 
+/** O lobo gigante também se monta (ele já é grande: a escala dele é a `height` da aparência). */
+export const WOLF_BODY = 'tlou/body/lobo'
+
 export const isHorseAppearance = (a: Appearance | undefined | null) => a?.slots?.body?.id === HORSE_BODY
-export const isHorse = (n: ZoneNpc) => isHorseAppearance(n.appearance)
+export const isMountAppearance = (a: Appearance | undefined | null) => a?.slots?.body?.id === HORSE_BODY || a?.slots?.body?.id === WOLF_BODY
+export const isHorse = (n: ZoneNpc) => isMountAppearance(n.appearance)
+
+/** As medidas da montaria: escala do bicho, altura do lombo, caixa dos pés, velocidade e sombra. */
+export interface MountSpec { scale: number; lift: number; /** Mais altura do cavaleiro quando o bicho vem de frente (o lombo fica atrás da cabeça dele). */ frontLift: number; feet: { w: number; h: number }; speed: number; blob: [number, number] }
+
+export function mountSpec(a: Appearance | undefined | null): MountSpec {
+  if (a?.slots?.body?.id === WOLF_BODY) {
+    const scale = a.height ?? 1.9
+    return { scale, lift: Math.round(21 * scale), frontLift: Math.round(19 * scale), feet: { w: 40, h: 16 }, speed: 1.7, blob: [0.9 * scale * 0.75, 0.9 * scale * 0.6] }
+  }
+  return { scale: 1, lift: RIDER_LIFT, frontLift: 0, feet: HORSE_FEET, speed: HORSE_SPEED, blob: [1.3, 0.8] }
+}
 
 /** O cavalo mais perto de (x, y) dentro do alcance, ignorando os que já estão montados. */
 export function nearestHorse(npcs: readonly ZoneNpc[], x: number, y: number, skip: ReadonlySet<string>): ZoneNpc | null {
@@ -33,6 +48,9 @@ export function nearestHorse(npcs: readonly ZoneNpc[], x: number, y: number, ski
   }
   return best
 }
+
+/** Altura do cavaleiro em cima do bicho, olhando pra `dir`. */
+export const riderLift = (spec: MountSpec, dir: string) => spec.lift + (dir === 'down' ? spec.frontLift : 0)
 
 /** O cavaleiro fica atrás do cavalo só quando olha pra frente (o cavalo vem de frente, com a cabeça na frente dele). */
 export const riderDepthOffset = (dir: string) => (dir === 'down' ? -0.2 : 0.2)

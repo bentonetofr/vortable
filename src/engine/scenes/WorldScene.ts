@@ -15,7 +15,7 @@ import { Player, isTyping } from '../world/Player'
 import { Remotes } from '../net/remotes'
 import { NPC_PEER, type NetMount, type NpcForm } from '../net/hub'
 import { pillionOffset } from '../net/remotes'
-import { HORSE_FEET, HORSE_SPEED, MOUNT_RANGE, MountButton, RIDER_LIFT, nearestHorse, riderDepthOffset } from '../world/mount'
+import { MOUNT_RANGE, MountButton, mountSpec, nearestHorse, riderDepthOffset, riderLift } from '../world/mount'
 import { CINEMA_WIDE, HI_SCALE, baseKey, hiResFront } from '../world/cinema'
 import { RAT_KEY, buildRat } from '../character/rat'
 import { NpcLayer } from '../world/npcs'
@@ -1001,12 +1001,13 @@ export class WorldScene extends Phaser.Scene {
     const rider = this.add.sprite(player.sprite.x, player.sprite.y, `${RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
     this.mount = { npc, key, rider }
     // o jogador passa a ser o cavalo (mais rápido e mais comprido); o boneco dele vai por cima
+    const spec = mountSpec(npc.appearance)
     player.setSkin(key)
-    player.setHeight(1)
-    player.setFeetBox(HORSE_FEET.w, HORSE_FEET.h)
-    player.speedScale = HORSE_SPEED
+    player.setHeight(spec.scale)
+    player.setFeetBox(spec.feet.w, spec.feet.h)
+    player.speedScale = spec.speed
     player.sprite.setPosition(npc.x, npc.y)
-    this.blob?.setScale(1.3, 0.8)
+    this.blob?.setScale(spec.blob[0], spec.blob[1])
     this.syncHiddenNpcs()
     this.cfg.hub?.announce(this.cfg.appearance, this.mountInfo())
   }
@@ -1047,7 +1048,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** O botão da tela e o aviso em cima do cavalo: mostra "Montar" / "Desmontar" quando faz sentido. */
-  private showMountUi(label: string | null, horse: { x: number; y: number } | null) {
+  private showMountUi(label: string | null, horse: { x: number; y: number } | null, scale = 1) {
     const btn = this.mountBtn
     if (btn) { if (label) btn.show(label); else btn.hide() }
     if (!label || !horse) { this.mountTip?.setVisible(false); return }
@@ -1060,7 +1061,7 @@ export class WorldScene extends Phaser.Scene {
       this.mountTip.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, ev: Phaser.Types.Input.EventData) => { ev.stopPropagation(); void this.toggleMount() })
     }
     // quem já está no cavalo tem o aviso mais alto, acima da cabeça dos cavaleiros
-    this.mountTip.setText(`${label} (E)`).setPosition(horse.x, horse.y - (label.startsWith('Montar') ? 44 : 78)).setVisible(true)
+    this.mountTip.setText(`${label} (E)`).setPosition(horse.x, horse.y - (label.startsWith('Montar') ? 44 : 78) - (scale - 1) * 60).setVisible(true)
     // a área clicável acompanha o tamanho do texto (muda entre Montar e Desmontar)
     const hit = this.mountTip.input?.hitArea as Phaser.Geom.Rectangle | undefined
     hit?.setSize(this.mountTip.width, this.mountTip.height)
@@ -1072,17 +1073,17 @@ export class WorldScene extends Phaser.Scene {
     if (m) {
       const s = player.sprite
       const hs = this.cfg.appearance.height ?? 1
-      m.rider.setScale(hs).setPosition(s.x, s.y - RIDER_LIFT).setDepth(s.depth + riderDepthOffset(player.facing)).setVisible(s.visible)
+      m.rider.setScale(hs).setPosition(s.x, s.y - riderLift(mountSpec(m.npc.appearance), player.facing)).setDepth(s.depth + riderDepthOffset(player.facing)).setVisible(s.visible)
       const key = `${RIDER_KEY}:idle:${player.facing}`
       if (this.anims.exists(key)) m.rider.anims.play(key, true)
     }
     if (this.travelling || this.mounting || player.frozen || player.locked) { this.showMountUi(null, null); return }
-    if (m) { this.showMountUi('Desmontar', player.sprite); return }
+    if (m) { this.showMountUi('Desmontar', player.sprite, mountSpec(m.npc.appearance).scale); return }
     if (this.pillion) return                                  // quem vai na garupa tem o próprio botão (Descer)
     const near = nearestHorse(this.cfg.zone.npcs ?? [], player.sprite.x, player.sprite.y, this.busyNpcIds())
-    if (near) { this.showMountUi('Montar', near); return }
+    if (near) { this.showMountUi('Montar', near, mountSpec(near.appearance).scale); return }
     const ridden = this.nearestRidden(player.sprite.x, player.sprite.y)
-    this.showMountUi(ridden ? 'Montar na garupa' : null, ridden)
+    this.showMountUi(ridden ? 'Montar na garupa' : null, ridden, ridden ? mountSpec(ridden.horse).scale : 1)
   }
 
   // ── Dois no cavalo: o segundo vai na garupa ────────────
@@ -1169,12 +1170,13 @@ export class WorldScene extends Phaser.Scene {
     }
     p.lost = 0
     player.sprite.setPosition(d.x, d.y)
-    const [ox, oy, od] = pillionOffset(d.dir)
+    const spec = mountSpec(p.horse)
+    const [ox, oy, od] = pillionOffset(d.dir, spec.scale)
     const hs = this.cfg.appearance.height ?? 1
-    p.rider.setScale(hs).setPosition(d.x + ox, d.y - RIDER_LIFT + oy).setDepth(d.depth + od)
+    p.rider.setScale(hs).setPosition(d.x + ox, d.y - riderLift(spec, d.dir) + oy).setDepth(d.depth + od)
     const key = `${RIDER_KEY}:idle:${d.dir}`
     if (this.anims.exists(key)) p.rider.anims.play(key, true)
-    this.showMountUi('Descer', d)
+    this.showMountUi('Descer', d, spec.scale)
   }
 
   // ── Montaria do NPC que o mestre controla ──────────────
@@ -1208,12 +1210,13 @@ export class WorldScene extends Phaser.Scene {
     if (!this.sys.isActive() || this.npcCtl !== ctl || this.npcMount) return
     const rider = this.add.sprite(ctl.player.sprite.x, ctl.player.sprite.y, `${NPC_RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
     this.npcMount = { npc: horse, key, rider }
+    const spec = mountSpec(horse.appearance)
     ctl.player.setSkin(key)
-    ctl.player.setHeight(1)
-    ctl.player.setFeetBox(HORSE_FEET.w, HORSE_FEET.h)
-    ctl.player.speedScale = HORSE_SPEED
+    ctl.player.setHeight(spec.scale)
+    ctl.player.setFeetBox(spec.feet.w, spec.feet.h)
+    ctl.player.speedScale = spec.speed
     ctl.player.sprite.setPosition(horse.x, horse.y)
-    ctl.blob.setScale(1.3, 0.8)
+    ctl.blob.setScale(spec.blob[0], spec.blob[1])
     this.syncHiddenNpcs()
     this.cfg.hub?.hostNpc({ id: ctl.id, name: npc.name, appearance: npc.appearance, showName: !!npc.showName, mount: { appearance: horse.appearance, npc: horse.id } })
   }
@@ -1251,17 +1254,17 @@ export class WorldScene extends Phaser.Scene {
       const s = p.sprite
       const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
       const hs = npc?.appearance.height ?? 1
-      m.rider.setScale(hs).setPosition(s.x, s.y - RIDER_LIFT).setDepth(s.depth + riderDepthOffset(p.facing)).setVisible(s.visible)
+      m.rider.setScale(hs).setPosition(s.x, s.y - riderLift(mountSpec(m.npc.appearance), p.facing)).setDepth(s.depth + riderDepthOffset(p.facing)).setVisible(s.visible)
       const key = `${NPC_RIDER_KEY}:idle:${p.facing}`
       if (this.anims.exists(key)) m.rider.anims.play(key, true)
     }
     if (this.travelling || this.mounting || p.frozen || p.locked || ctl.form) { this.showMountUi(null, null); return }
-    if (m) { this.showMountUi('Desmontar', p.sprite); return }
+    if (m) { this.showMountUi('Desmontar', p.sprite, mountSpec(m.npc.appearance).scale); return }
     if (this.npcPillion) return                               // o da garupa tem o próprio botão (Descer)
     const near = nearestHorse(this.cfg.zone.npcs ?? [], p.sprite.x, p.sprite.y, this.busyNpcIds())
-    if (near) { this.showMountUi('Montar', near); return }
+    if (near) { this.showMountUi('Montar', near, mountSpec(near.appearance).scale); return }
     const ridden = this.nearestRidden(p.sprite.x, p.sprite.y)
-    this.showMountUi(ridden ? 'Montar na garupa' : null, ridden)
+    this.showMountUi(ridden ? 'Montar na garupa' : null, ridden, ridden ? mountSpec(ridden.horse).scale : 1)
   }
 
   /** O NPC do mestre vai na garupa do cavalo de outro: fica escondido, parado, e segue quem conduz. */
@@ -1316,12 +1319,13 @@ export class WorldScene extends Phaser.Scene {
     }
     p.lost = 0
     ctl.player.sprite.setPosition(d.x, d.y)
-    const [ox, oy, od] = pillionOffset(d.dir)
+    const spec = mountSpec(p.horse)
+    const [ox, oy, od] = pillionOffset(d.dir, spec.scale)
     const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
-    p.rider.setScale(npc?.appearance.height ?? 1).setPosition(d.x + ox, d.y - RIDER_LIFT + oy).setDepth(d.depth + od)
+    p.rider.setScale(npc?.appearance.height ?? 1).setPosition(d.x + ox, d.y - riderLift(spec, d.dir) + oy).setDepth(d.depth + od)
     const key = `${NPC_RIDER_KEY}:idle:${d.dir}`
     if (this.anims.exists(key)) p.rider.anims.play(key, true)
-    this.showMountUi('Descer', d)
+    this.showMountUi('Descer', d, spec.scale)
   }
 
   private toast(msg: string) {

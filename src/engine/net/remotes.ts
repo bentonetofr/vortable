@@ -8,7 +8,7 @@ import Phaser from 'phaser'
 import { buildCharacter } from '../character/compose'
 import { buildRat } from '../character/rat'
 import { BLOB } from '../world/lighting'
-import { RIDER_LIFT, riderDepthOffset } from '../world/mount'
+import { RIDER_LIFT, mountSpec, riderDepthOffset, riderLift, type MountSpec } from '../world/mount'
 import type { Appearance, Dir } from '../types'
 import type { NetHub, NetState } from './hub'
 
@@ -23,12 +23,12 @@ const STALE_MS = 8000
 export interface DriverInfo { x: number; y: number; dir: Dir; depth: number }
 
 /** Deslocamento do cavaleiro da garupa em relação ao do cavalo, por direção: [x, y, profundidade extra]. */
-export function pillionOffset(dir: Dir): [number, number, number] {
+export function pillionOffset(dir: Dir, scale = 1): [number, number, number] {
   switch (dir) {
-    case 'down': return [0, -5, -0.3]
-    case 'up': return [0, 3, 0.3]
-    case 'left': return [6, -1, 0.1]
-    default: return [-6, -1, 0.1]
+    case 'down': return [0, -5 * scale, -0.3]
+    case 'up': return [0, 3 * scale, 0.3]
+    case 'left': return [6 * scale, -1 * scale, 0.1]
+    default: return [-6 * scale, -1 * scale, 0.1]
   }
 }
 
@@ -54,6 +54,8 @@ interface Avatar {
   playing: string
   /** Montado num cavalo: a chave das texturas do cavalo, o desenho dele (assinatura) e o cavaleiro por cima. */
   mountKey: string
+  /** Medidas da montaria em que está (cavalo, lobo…), pra posicionar o cavaleiro. */
+  mountSpec: MountSpec | null
   /** Texturas do cavaleiro parado (pose `riding`). */
   riderKey: string
   mountSig: string
@@ -114,7 +116,7 @@ export class Remotes {
         a = {
           id, texKey: `char:r:${id}`, sig: '', appearance: peer.hello.appearance, building: false,
           sprite: null, shadow: null, label: null, name: peer.hello.name, showLabel: true, rat: false, hs: 1, state: null, stateAt: 0, placed: false, playing: '',
-          mountKey: `char:rm:${id}`, riderKey: `char:rr:${id}`, mountSig: '', mounting: false, mounted: false, pillion: false, mountNpc: '', rider: null, riderPlaying: '',
+          mountKey: `char:rm:${id}`, mountSpec: null, riderKey: `char:rr:${id}`, mountSig: '', mounting: false, mounted: false, pillion: false, mountNpc: '', rider: null, riderPlaying: '',
         }
         this.avatars.set(id, a)
       }
@@ -157,7 +159,7 @@ export class Remotes {
       }
       sprite.setDepth(sprite.y)
       shadow.setPosition(sprite.x, sprite.y - 1).setDepth(sprite.depth - 0.5)
-      label.setPosition(sprite.x, sprite.y - (a.rat ? 22 : 66 * a.hs) - (a.mounted ? RIDER_LIFT : 0)).setDepth(1e8)
+      label.setPosition(sprite.x, sprite.y - (a.rat ? 22 : a.mounted ? 66 * (a.appearance.height ?? 1) + (a.mountSpec ? riderLift(a.mountSpec, state.dir) : RIDER_LIFT) : 66 * a.hs)).setDepth(1e8)
       const key = `${a.mounted ? a.mountKey : a.texKey}:${state.anim}:${state.dir}`
       if (a.playing !== key && this.scene.anims.exists(key)) {
         sprite.anims.play(key, true)
@@ -167,7 +169,7 @@ export class Remotes {
       if (a.mounted) {
         if (!a.rider) a.rider = this.scene.add.sprite(0, 0, `${a.riderKey}:idle`, 0).setOrigin(0.5, 62 / 64)
         const hs = a.appearance.height ?? 1
-        a.rider.setScale(hs).setPosition(sprite.x, sprite.y - RIDER_LIFT).setDepth(sprite.depth + riderDepthOffset(state.dir))
+        a.rider.setScale(hs).setPosition(sprite.x, sprite.y - (a.mountSpec ? riderLift(a.mountSpec, state.dir) : RIDER_LIFT)).setDepth(sprite.depth + riderDepthOffset(state.dir))
         const rkey = `${a.riderKey}:idle:${state.dir}`
         if (a.riderPlaying !== rkey && this.scene.anims.exists(rkey)) {
           a.rider.anims.play(rkey, true)
@@ -205,9 +207,10 @@ export class Remotes {
     a.label?.setText(a.name)
     // a textura de mesmo nome foi refeita: o sprite aponta pra ela de novo; o rato tem sombra menor
     a.sprite.setTexture(`${a.mounted ? a.mountKey : a.texKey}:idle`, 0)
-    a.hs = a.mounted ? 1 : rat ? 1 : appearance.height ?? 1
+    a.hs = a.mounted ? a.mountSpec?.scale ?? 1 : rat ? 1 : appearance.height ?? 1
     a.sprite.setScale(a.hs)
-    a.shadow?.setScale(a.mounted ? 1.3 : (rat ? 0.38 : 0.75) * a.hs, a.mounted ? 0.8 : (rat ? 0.3 : 0.6) * a.hs)
+    const blob = a.mountSpec?.blob ?? [1.3, 0.8]
+    a.shadow?.setScale(a.mounted ? blob[0] : (rat ? 0.38 : 0.75) * a.hs, a.mounted ? blob[1] : (rat ? 0.3 : 0.6) * a.hs)
     a.riderPlaying = ''
   }
 
@@ -216,15 +219,17 @@ export class Remotes {
   private placePillion(a: Avatar, state: NetState) {
     const d = this.driverOf(a.mountNpc) ?? { x: state.x, y: state.y, dir: state.dir, depth: state.y }
     if (!a.rider) a.rider = this.scene.add.sprite(0, 0, `${a.riderKey}:idle`, 0).setOrigin(0.5, 62 / 64)
-    const [ox, oy, od] = pillionOffset(d.dir)
+    const ms = a.mountSpec
+    const [ox, oy, od] = pillionOffset(d.dir, ms?.scale ?? 1)
     const hs = a.appearance.height ?? 1
-    a.rider.setScale(hs).setPosition(d.x + ox, d.y - RIDER_LIFT + oy).setDepth(d.depth + od).setVisible(true)
+    const lift = ms ? riderLift(ms, d.dir) : RIDER_LIFT
+    a.rider.setScale(hs).setPosition(d.x + ox, d.y - lift + oy).setDepth(d.depth + od).setVisible(true)
     const rkey = `${a.riderKey}:idle:${d.dir}`
     if (a.riderPlaying !== rkey && this.scene.anims.exists(rkey)) {
       a.rider.anims.play(rkey, true)
       a.riderPlaying = rkey
     }
-    a.label?.setPosition(d.x + ox, d.y - 66 * hs - RIDER_LIFT + oy - 2).setDepth(1e8)
+    a.label?.setPosition(d.x + ox, d.y - 66 * hs - lift + oy - 2).setDepth(1e8)
   }
 
   private async buildMount(a: Avatar, horse: Appearance | null, rider: Appearance, sig: string, back = false) {
@@ -246,6 +251,7 @@ export class Remotes {
     if (!this.scene.sys.isActive() || this.avatars.get(a.id) !== a) return
     a.mountSig = sig
     a.mounted = !!horse
+    a.mountSpec = horse ? mountSpec(horse) : null
     a.pillion = !!horse && back
     a.playing = ''
     a.riderPlaying = ''
@@ -253,9 +259,10 @@ export class Remotes {
     if (a.sprite) {
       const horsed = a.mounted && !a.pillion
       a.sprite.setTexture(`${horsed ? a.mountKey : a.texKey}:idle`, 0)
-      a.hs = horsed ? 1 : a.appearance.height ?? 1
+      a.hs = horsed ? a.mountSpec?.scale ?? 1 : a.appearance.height ?? 1
       a.sprite.setScale(a.hs)
-      a.shadow?.setScale(horsed ? 1.3 : 0.75 * a.hs, horsed ? 0.8 : 0.6 * a.hs)
+      const blob = a.mountSpec?.blob ?? [1.3, 0.8]
+      a.shadow?.setScale(horsed ? blob[0] : 0.75 * a.hs, horsed ? blob[1] : 0.6 * a.hs)
     }
   }
 
