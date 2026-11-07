@@ -16,10 +16,21 @@
 const FRAME = 64
 /** Linhas do quadro onde o braço pode estar solto do tronco (do peito às mãos). */
 const Y0 = 38
-const Y1 = 55
+const Y1 = 53
+/** Frente e costas: linhas das pernas (onde se mede a largura do corpo) e linhas onde o que está fora delas é braço. */
+const LEG_Y0 = 52
+const LEG_Y1 = 54
+const CORRIDOR_Y0 = 40
+/** Linhas do ombro (braço dobrado ao correr sobe até aqui) e quanto do ombro fica por fora do corpo. */
+const SHOULDER_Y0 = 35
+const SHOULDER_KEEP = 3
+const CORRIDOR_Y1 = 51
 /** Largura máxima do braço (px) e mínima de pixels claros pra contar como braço. */
 const MAX_ARM = 11
 const MIN_ARM = 2
+/** Quantas linhas seguidas sem braço ainda contam como o mesmo braço, e o quanto a borda de fora pode se afastar do começo do braço. */
+const MAX_MISSES = 3
+const EDGE_DRIFT = 3
 /** O quanto um pixel pode ser mais claro que o contorno de fora e ainda contar como contorno. */
 const OUTLINE_SLACK = 34
 
@@ -57,13 +68,39 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
       const ox = col * FRAME
       const oy = row * FRAME
       const px = (x: number, y: number) => ((oy + y) * W + ox + x) * 4
+      // De frente e de costas o braço fica POR FORA do corpo: tudo que passa da borda de fora das pernas, do peito
+      // pra baixo, é braço (parado, andando ou correndo, com o braço dobrado ou solto). Mais robusto que seguir contornos.
+      if (row === 0 || row === 2) {
+        let lo = FRAME, hi = -1
+        for (let y = LEG_Y0; y <= LEG_Y1; y++) {
+          for (let x = 0; x < FRAME; x++) if (b[px(x, y) + 3] > 0) { if (x < lo) lo = x; if (x > hi) hi = x }
+        }
+        if (hi >= lo) {
+          for (let y = SHOULDER_Y0; y <= CORRIDOR_Y1; y++) {
+            // do peito pra baixo, tudo fora das pernas; nas linhas do ombro sobra um pedaço (o coto)
+            const keep = y < CORRIDOR_Y0 ? SHOULDER_KEEP : 0
+            const from = edge === 'l' ? 0 : hi + 1 + keep
+            const to = edge === 'l' ? lo - 1 - keep : FRAME - 1
+            for (let x = from; x <= to; x++) {
+              if (out.data[px(x, y) + 3] !== 0) { out.data[px(x, y) + 3] = 0; changed = true }
+            }
+          }
+          continue
+        }
+      }
+      // O braço é um bloco seguido de linhas coladas na mesma borda de fora. Linhas mais pra dentro (o quadril e as pernas,
+      // que também têm "contorno, claro, contorno") não são braço: o bloco acaba ali.
       let last = -1
+      let edge0 = -1
+      let misses = 0
       for (let y = Y0; y <= Y1; y++) {
         // primeiro pixel do corpo vindo da borda de fora (o contorno)
         let x = edge === 'l' ? 0 : FRAME - 1
         while (x >= 0 && x < FRAME && b[px(x, y) + 3] === 0) x += dir
-        if (x < 0 || x >= FRAME) continue
+        if (x < 0 || x >= FRAME) { if (last >= 0 && ++misses > MAX_MISSES) break; continue }
         const start = x
+        // já achou o braço e esta linha começa bem mais pra dentro: é o quadril ou a perna
+        if (edge0 >= 0 && Math.abs(start - edge0) > EDGE_DRIFT) { if (last >= 0 && ++misses > MAX_MISSES) break; continue }
         const outline = lum(b, px(start, y)) + OUTLINE_SLACK
         const dark = (xx: number) => b[px(xx, y) + 3] > 0 && lum(b, px(xx, y)) <= outline
         // 1) pula o contorno de fora
@@ -72,18 +109,20 @@ export function removeArm(sheet: HTMLCanvasElement, body: HTMLCanvasElement, mis
         let light = 0
         while (x >= 0 && x < FRAME && b[px(x, y) + 3] > 0 && !dark(x) && light <= MAX_ARM) { x += dir; light++ }
         // 3) acabou num contorno ou num buraco, com braço de verdade: apaga do começo até aí (sem o contorno do tronco)
-        if (light < MIN_ARM || light > MAX_ARM || x < 0 || x >= FRAME) continue
+        if (light < MIN_ARM || light > MAX_ARM || x < 0 || x >= FRAME) { if (last >= 0 && ++misses > MAX_MISSES) break; continue }
+        if (edge0 < 0) edge0 = start
+        misses = 0
         for (let xx = start; xx !== x; xx += dir) {
           out.data[px(xx, y) + 3] = 0
           changed = true
         }
         last = y
       }
-      // sobras: o contorno de baixo da mão (uma tira escura solta, sem nada de claro) nas linhas logo abaixo
-      for (let y = last + 1; last >= 0 && y <= last + 3 && y < FRAME; y++) {
+      // sobras: o contorno de baixo da mão (uma tira escura solta, sem nada de claro) nas duas linhas logo abaixo
+      for (let y = last + 1; last >= 0 && y <= last + 2 && y < FRAME; y++) {
         let x = edge === 'l' ? 0 : FRAME - 1
         while (x >= 0 && x < FRAME && b[px(x, y) + 3] === 0) x += dir
-        if (x < 0 || x >= FRAME) continue
+        if (x < 0 || x >= FRAME || Math.abs(x - edge0) > EDGE_DRIFT) continue
         const start = x
         const outline = lum(b, px(start, y)) + OUTLINE_SLACK
         let n = 0
