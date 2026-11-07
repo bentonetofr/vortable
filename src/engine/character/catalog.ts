@@ -6,7 +6,7 @@
 
 import { PROC_SLOTS, procItems, procPalettes } from './proc'
 import { STREAK_SLOTS, streakItems } from './streak'
-import { HEIGHTS, type Appearance, type AppearanceItem, type BodyType } from '../types'
+import { BIG_HEIGHTS, HEIGHTS, type Appearance, type AppearanceItem, type BodyType } from '../types'
 
 export interface CharLayer {
   z: number
@@ -214,7 +214,7 @@ export function normalizeAppearance(data: CharacterData, a: Appearance): Appeara
     }
   }
   const skin = data.palettes.body?.[a.skin] ? a.skin : 'light'
-  const height = HEIGHTS.includes(a.height as (typeof HEIGHTS)[number]) && a.height !== 1 ? a.height : undefined
+  const height = (HEIGHTS.includes(a.height as (typeof HEIGHTS)[number]) && a.height !== 1) || BIG_HEIGHTS.includes(a.height as (typeof BIG_HEIGHTS)[number]) ? a.height : undefined
   // porte: peito e bunda só no corpo feminino; peso em todos menos no musculoso
   const lv = (v: number | undefined, min = -1) => (v === 1 || (v !== undefined && v < 0 && v >= min) ? v : 0)
   const bust = a.body === 'female' ? lv(a.shape?.bust, -2) : 0

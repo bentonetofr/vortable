@@ -220,6 +220,8 @@ export type BodyType = 'male' | 'female' | 'muscular' | 'teen' | 'child'
 
 /** Alturas (escala do boneco no jogo): 1 = normal. */
 export const HEIGHTS = [0.84, 0.92, 1, 1.08, 1.16] as const
+/** Alturas de gigante: não aparecem no criador (o seletor só vai até HEIGHTS), mas um NPC de criatura grande pode ter uma delas. */
+export const BIG_HEIGHTS = [1.5, 1.7, 1.9, 2.2, 2.6] as const
 
 /** Um item escolhido num espaço do personagem (cabelo, camisa...). */
 export interface AppearanceItem {
