@@ -10,6 +10,7 @@ import { buildCharacter } from '../character/compose'
 import type { ZoneNpc } from '../types'
 import { BLOB } from './lighting'
 import { mountSpec, riderDepthOffset, riderLift } from './mount'
+import { pillionOffset } from '../net/remotes'
 
 /** Até que distância (px) o nome aparece. */
 const NAME_RANGE = 96
@@ -64,7 +65,7 @@ export class NpcLayer {
     const ids = new Set(npcs.map((n) => n.id))
     for (const [id, it] of this.items) if (!ids.has(id)) { this.drop(it); this.items.delete(id) }
     for (const npc of npcs) {
-      const sig = JSON.stringify([npc.appearance, npc.steed ?? null])
+      const sig = JSON.stringify([npc.appearance, npc.steed ?? null, !!npc.rides])
       let it = this.items.get(npc.id)
       if (!it) {
         it = { npc, sig: '', texKey: `char:npc:${npc.id}`, sprite: null, shadow: null, label: null, rider: null, building: false }
@@ -80,7 +81,10 @@ export class NpcLayer {
     it.building = true
     const steed = it.npc.steed
     try {
-      if (steed) {
+      if (it.npc.rides) {
+        await buildCharacter(this.scene, it.texKey, this.assetBase, it.npc.appearance)
+        await buildCharacter(this.scene, rideKey(it), this.assetBase, { ...it.npc.appearance, pose: 'riding' })
+      } else if (steed) {
         await buildCharacter(this.scene, steedKey(it), this.assetBase, steed.appearance)
         await buildCharacter(this.scene, rideKey(it), this.assetBase, { ...it.npc.appearance, pose: 'riding' })
       } else {
@@ -96,7 +100,7 @@ export class NpcLayer {
     // a cena pode ter acabado (troca de zona) ou o NPC sido removido durante o carregamento
     if (!this.scene.sys.isActive() || this.items.get(it.npc.id) !== it) return
     it.sig = sig
-    if (!steed) { it.rider?.destroy(); it.rider = null }
+    if (!steed && !it.npc.rides) { it.rider?.destroy(); it.rider = null }
     if (!it.sprite) {
       it.sprite = this.scene.add.sprite(0, 0, `${bodyKey(it)}:idle`, 0).setOrigin(0.5, 62 / 64)
       it.shadow = this.scene.add.image(0, 0, BLOB).setScale(0.75, 0.6).setAlpha(0.32)
@@ -106,7 +110,7 @@ export class NpcLayer {
     }
     // aparência nova: a textura de mesmo nome foi refeita, o sprite precisa apontar pra ela de novo
     else it.sprite.setTexture(`${bodyKey(it)}:idle`, 0)
-    if (steed) {
+    if (steed || it.npc.rides) {
       if (!it.rider) it.rider = this.scene.add.sprite(0, 0, `${rideKey(it)}:idle`, 0).setOrigin(0.5, 62 / 64)
       else it.rider.setTexture(`${rideKey(it)}:idle`, 0)
     }
@@ -124,6 +128,19 @@ export class NpcLayer {
     const { sprite, shadow, label, npc } = it
     if (!sprite || !shadow || !label) return
     const gone = this.hidden.has(npc.id)
+    // na garupa de um NPC parado montado: só o cavaleiro sentado atrás, no ponto do outro
+    const driver = npc.rides ? this.items.get(npc.rides)?.npc : undefined
+    if (driver?.steed && it.rider) {
+      const spec = mountSpec(driver.steed.appearance)
+      const [ox, oy, od] = pillionOffset(driver.dir, spec.scale)
+      sprite.setVisible(false)
+      shadow.setVisible(false)
+      label.setVisible(false)
+      it.rider.setVisible(!gone).setPosition(driver.x + ox, driver.y - riderLift(spec, driver.dir) + oy).setDepth(driver.y + od)
+      const rk = `${rideKey(it)}:idle:${driver.dir}`
+      if (it.rider.anims.currentAnim?.key !== rk && this.scene.anims.exists(rk)) it.rider.anims.play(rk, true)
+      return
+    }
     sprite.setVisible(!gone)
     shadow.setVisible(!gone)
     sprite.setPosition(npc.x, npc.y).setDepth(npc.y)
@@ -131,7 +148,8 @@ export class NpcLayer {
     const spec = npc.steed ? mountSpec(npc.steed.appearance) : null
     const lift = spec ? riderLift(spec, npc.dir) : 0
     label.setPosition(npc.x, npc.y - 66 * (npc.appearance.height ?? 1) - lift).setDepth(1e8)
-    if (it.rider) {
+    if (it.rider && !npc.steed) it.rider.setVisible(false)
+    if (it.rider && npc.steed) {
       it.rider.setVisible(!gone).setPosition(npc.x, npc.y - lift).setDepth(npc.y + riderDepthOffset(npc.dir))
       const rkey = `${rideKey(it)}:idle:${npc.dir}`
       if (it.rider.anims.currentAnim?.key !== rkey && this.scene.anims.exists(rkey)) it.rider.anims.play(rkey, true)

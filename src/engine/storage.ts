@@ -211,6 +211,7 @@ function parseNpcs(list: unknown[], W: number, H: number): ZoneNpc[] {
       ...(n.showName === true ? { showName: true } : {}),
       ...(typeof n.sheet === 'string' && n.sheet ? { sheet: n.sheet.slice(0, 120) } : {}),
       ...parseSteed(n.steed),
+      ...(typeof n.rides === 'string' && n.rides ? { rides: n.rides.slice(0, 60) } : {}),
     })
   }
   return out

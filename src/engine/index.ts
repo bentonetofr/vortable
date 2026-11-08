@@ -375,7 +375,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
   }
 
   /** Guarda o ponto onde o mestre largou o NPC (relê a zona do banco, pra não passar por cima de edições). */
-  const persistNpc = async (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed }) => {
+  const persistNpc = async (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed; rides?: string }) => {
     const z = await storage.load(r.zone)
     const n = z?.npcs?.find((x) => x.id === r.id)
     if (!z || !n) return
@@ -385,6 +385,8 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
       n.steed = r.steed
       z.npcs = (z.npcs ?? []).filter((x) => x.id !== r.steed!.id)
     } else delete n.steed
+    if (r.rides) n.rides = r.rides
+    else delete n.rides
     await storage.save(z)
   }
 
@@ -409,6 +411,8 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
       n.steed = m.steed
       z.npcs = (z.npcs ?? []).filter((x) => x.id !== m.steed!.id)
     } else delete n.steed
+    if (m.rides) n.rides = m.rides
+    else delete n.rides
     await storage.save(z)
   }
 

@@ -40,6 +40,8 @@ export interface NetNpcMove {
   npc?: { name: string; role: string; appearance: Appearance; showName: boolean }
   /** O NPC ficou montado neste animal (o animal sai da lista de NPCs da zona e passa a ser dele). */
   steed?: NpcSteed
+  /** Na garupa do animal do NPC `rides`. */
+  rides?: string
   /** Quem mandou já grava o ponto na zona (o mestre não precisa gravar de novo). */
   saved?: boolean
 }
@@ -129,6 +131,7 @@ export function parseNet(raw: unknown): NetMsg | null {
         ...(typeof m.from === 'string' && m.from ? { from: m.from.slice(0, 80) } : {}),
         ...parseNpcData(m.npc),
         ...parseNetSteed(m.steed),
+        ...(typeof m.rides === 'string' && m.rides ? { rides: m.rides.slice(0, 80) } : {}),
         ...(m.saved === true ? { saved: true } : {}),
       }
     case 'teleport':

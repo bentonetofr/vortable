@@ -117,7 +117,7 @@ export class WorldScene extends Phaser.Scene {
   private npcSolids = new Map<string, Phaser.GameObjects.Zone>()
   private solids?: Phaser.Physics.Arcade.StaticGroup
   /** NPC que o mestre (câmera) controla agora, como se fosse um jogador. */
-  private npcCtl: { id: string; player: Player; blob: Phaser.GameObjects.Image; at: number; sent: string; form: NpcForm | null } | null = null
+  private npcCtl: { id: string; player: Player; blob: Phaser.GameObjects.Image; at: number; sent: string; form: NpcForm | null; /** O animal em que ele estava parado ao começar o controle e em que ainda não montou de novo (soltar antes disso não pode perder o animal). */ steed?: NpcSteed } | null = null
   private hiddenNpcs = ''
   /** Montado num cavalo (o jogador local): o NPC-cavalo, a chave das texturas dele e o cavaleiro por cima. */
   private mount: { npc: ZoneNpc; key: string; rider: Phaser.GameObjects.Sprite } | null = null
@@ -756,6 +756,9 @@ export class WorldScene extends Phaser.Scene {
     if (!this.cfg.watch || this.npcCtl || !this.solids) return false
     const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === id)
     if (!npc) return false
+    // quem estava sentado na garupa dele desce; e se ele mesmo estava na garupa de outro, desce antes de andar
+    this.standDownPassengersOf(npc)
+    if (npc.rides) this.standUp(npc)
     const texKey = `char:npc:${npc.id}`
     try {
       await buildCharacter(this, texKey, this.cfg.assetBase, npc.appearance)
@@ -769,7 +772,7 @@ export class WorldScene extends Phaser.Scene {
     player.locked = this.inputLocked
     this.physics.add.collider(player.sprite, this.solids)
     const blob = this.add.image(npc.x, npc.y, BLOB).setScale(0.75, 0.6).setAlpha(0.32)
-    this.npcCtl = { id, player, blob, at: 0, sent: '', form: null }
+    this.npcCtl = { id, player, blob, at: 0, sent: '', form: null, steed: npc.steed }
     this.following = null
     this.cameras.main.setZoom(2)
     window.addEventListener('keydown', this.npcNoScroll)
@@ -788,18 +791,25 @@ export class WorldScene extends Phaser.Scene {
    * Solta o NPC: ele fica onde está. Todos atualizam na hora; `persist` guarda o ponto na zona
    * (pra quem entrar depois) e roda em segundo plano.
    */
-  async releaseNpc(persist?: (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed }) => Promise<void>) {
+  async releaseNpc(persist?: (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed; rides?: string }) => Promise<void>) {
     const ctl = this.npcCtl
     if (!ctl) return
-    if (this.npcPillion) this.dismountNpcPillion()
+    // na garupa de um NPC parado montado: soltar não desce, ele fica sentado atrás (num animal conduzido por jogador não dá: desce)
+    let rides: string | undefined
+    if (this.npcPillion) {
+      const driver = this.parkedDriver(this.npcPillion.npc)
+      if (driver) rides = driver.id
+      else this.dismountNpcPillion()
+    }
+    if (rides) { this.npcPillion?.rider.destroy(); this.npcPillion = null }
     // montado num animal: soltar o NPC não desmonta, o NPC e o animal ficam parados juntos no mesmo ponto
     const mnt = this.npcMount
-    const steed: NpcSteed | undefined = mnt ? { id: mnt.npc.id, name: mnt.npc.name, role: mnt.npc.role, appearance: mnt.npc.appearance } : undefined
+    const steed: NpcSteed | undefined = mnt ? { id: mnt.npc.id, name: mnt.npc.name, role: mnt.npc.role, appearance: mnt.npc.appearance } : ctl.steed
     if (mnt) { mnt.rider.destroy(); this.npcMount = null }
     this.npcCtl = null
     window.removeEventListener('keydown', this.npcNoScroll)
     const s = ctl.player.sprite
-    const r = { id: ctl.id, zone: this.cfg.zone.id, x: Math.round(s.x), y: Math.round(s.y), dir: ctl.player.facing, ...(steed ? { steed } : {}) }
+    const r = { id: ctl.id, zone: this.cfg.zone.id, x: Math.round(s.x), y: Math.round(s.y), dir: ctl.player.facing, ...(steed ? { steed } : {}), ...(rides ? { rides } : {}) }
     s.destroy()
     ctl.blob.destroy()
     const hub = this.cfg.hub
@@ -846,7 +856,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** O NPC parado passa pra este ponto (e o "calço" dele junto). */
-  private applyNpcMove(m: { id: string; x: number; y: number; dir: Dir; npc?: { name: string; role: string; appearance: Appearance; showName: boolean }; steed?: NpcSteed }) {
+  private applyNpcMove(m: { id: string; x: number; y: number; dir: Dir; npc?: { name: string; role: string; appearance: Appearance; showName: boolean }; steed?: NpcSteed; rides?: string }) {
     let npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === m.id)
     if (!npc && m.npc) {
       // chegou de outra zona: entra na lista desta (e ganha o "calço")
@@ -860,6 +870,8 @@ export class WorldScene extends Phaser.Scene {
     npc.dir = m.dir
     // ficou montado num animal (ele sai da lista de NPCs e passa a ser do cavaleiro); sem `steed`, está a pé
     if (m.steed) { npc.steed = m.steed; this.removeNpc(m.steed.id) } else delete npc.steed
+    if (m.rides) npc.rides = m.rides
+    else delete npc.rides
     this.npcs?.set(this.cfg.zone.npcs ?? [])
     const block = this.npcSolids.get(m.id)
     if (block) {
@@ -1170,7 +1182,45 @@ export class WorldScene extends Phaser.Scene {
       const d = Math.hypot(s.x - x, s.y - y)
       if (d <= bestD) { best = { npc: mt.npc, horse: mt.appearance, x: s.x, y: s.y }; bestD = d }
     }
+    // câmera do mestre: um NPC parado montado, de garupa livre, também serve
+    if (this.cfg.watch) {
+      const zoneNpcs = this.cfg.zone.npcs ?? []
+      for (const n of zoneNpcs) {
+        if (!n.steed || n.id === this.npcCtl?.id || zoneNpcs.some((o) => o.rides === n.id)) continue
+        const d = Math.hypot(n.x - x, n.y - y)
+        if (d <= bestD) { best = { npc: n.steed.id, horse: n.steed.appearance, x: n.x, y: n.y }; bestD = d }
+      }
+    }
     return best
+  }
+
+  /** O NPC parado montado cujo animal tem este id (pra quem vai na garupa dele se posicionar). */
+  private parkedDriver(steedId: string): { id: string; x: number; y: number; dir: Dir; depth: number } | null {
+    const a = (this.cfg.zone.npcs ?? []).find((n) => n.steed?.id === steedId)
+    return a ? { id: a.id, x: a.x, y: a.y, dir: a.dir, depth: a.y } : null
+  }
+
+  /** O NPC `npc` estava sentado na garupa de outro: desce e fica ao lado (a sala vê e o ponto fica guardado). */
+  private standUp(npc: ZoneNpc) {
+    const driver = (this.cfg.zone.npcs ?? []).find((n) => n.id === npc.rides)
+    const x = Math.round((driver?.x ?? npc.x) + 26)
+    const y = Math.round((driver?.y ?? npc.y) + 4)
+    this.moveStaticNpc(npc, x, y, npc.dir)
+  }
+
+  /** Quem estava na garupa do NPC parado `npc` (que vai sair dali) desce e fica ao lado dele. */
+  private standDownPassengersOf(npc: ZoneNpc) {
+    for (const n of this.cfg.zone.npcs ?? []) {
+      if (n.rides === npc.id) this.moveStaticNpc(n, Math.round(npc.x + 26), Math.round(npc.y + 4), n.dir)
+    }
+  }
+
+  /** Põe um NPC parado (sem `rides`) neste ponto: todos veem na hora e o mestre grava o ponto. */
+  private moveStaticNpc(npc: ZoneNpc, x: number, y: number, dir: Dir) {
+    const msg = { zone: this.cfg.zone.id, id: npc.id, x, y, dir }
+    this.applyNpcMove(msg)
+    this.cfg.hub?.moveNpc(msg)
+    this.cfg.onNpcMoved?.({ t: 'npcmove', ...msg })
   }
 
   private async mountPillion(r: { npc: string; horse: Appearance }) {
@@ -1263,6 +1313,7 @@ export class WorldScene extends Phaser.Scene {
     if (!this.sys.isActive() || this.npcCtl !== ctl || this.npcMount) return
     const rider = this.add.sprite(ctl.player.sprite.x, ctl.player.sprite.y, `${NPC_RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
     this.npcMount = { npc: horse, key, rider, stored }
+    ctl.steed = undefined
     const spec = mountSpec(horse.appearance)
     ctl.player.setSkin(key)
     ctl.player.setHeight(spec.scale)
@@ -1370,7 +1421,7 @@ export class WorldScene extends Phaser.Scene {
   private updateNpcPillion(ctl: NonNullable<WorldScene['npcCtl']>) {
     const p = this.npcPillion
     if (!p) return
-    const d = this.remotes?.driverOf(p.npc) ?? null
+    const d = this.remotes?.driverOf(p.npc) ?? this.parkedDriver(p.npc)
     if (!d) {
       p.lost += this.game.loop.delta
       if (p.lost > 700) this.dismountNpcPillion()
