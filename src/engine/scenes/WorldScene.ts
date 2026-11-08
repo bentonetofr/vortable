@@ -221,7 +221,7 @@ export class WorldScene extends Phaser.Scene {
       const off = this.cfg.hub.onNpcMove((m) => {
         if (m.from === zone.id && m.zone !== zone.id) this.removeNpc(m.id)
         if (m.zone === zone.id) this.applyNpcMove(m)
-        if (this.cfg.watch && (m.zone === zone.id || m.from === zone.id)) this.cfg.onNpcMoved?.(m)
+        if (this.cfg.watch && !m.saved && (m.zone === zone.id || m.from === zone.id)) this.cfg.onNpcMoved?.(m)
       })
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, off)
     }
