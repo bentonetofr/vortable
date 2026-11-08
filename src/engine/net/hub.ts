@@ -18,7 +18,7 @@
 // reinicia a cena, mas ninguém some da lista.
 // ────────────────────────────────────────────────────────
 
-import type { Appearance, Dir } from '../types'
+import type { Appearance, Dir, NpcSteed } from '../types'
 
 export type NetAnim = 'idle' | 'walk' | 'run'
 
@@ -38,6 +38,8 @@ export interface NetNpcMove {
   t: 'npcmove'; zone: string; id: string; x: number; y: number; dir: Dir
   from?: string
   npc?: { name: string; role: string; appearance: Appearance; showName: boolean }
+  /** O NPC ficou montado neste animal (o animal sai da lista de NPCs da zona e passa a ser dele). */
+  steed?: NpcSteed
 }
 /** Prefixo do id de um NPC controlado pelo mestre na rede. */
 export const NPC_PEER = 'npc:'
@@ -124,11 +126,21 @@ export function parseNet(raw: unknown): NetMsg | null {
         t: 'npcmove', zone: m.zone.slice(0, 80), id: m.id.slice(0, 80), x: m.x, y: m.y, dir: DIRS.includes(m.dir as Dir) ? (m.dir as Dir) : 'down',
         ...(typeof m.from === 'string' && m.from ? { from: m.from.slice(0, 80) } : {}),
         ...parseNpcData(m.npc),
+        ...parseNetSteed(m.steed),
       }
     case 'teleport':
       return typeof m.zone === 'string' && num(m.x) && num(m.y) ? { t: 'teleport', zone: m.zone, x: m.x, y: m.y } : null
     default: return null
   }
+}
+
+/** O animal em que um NPC ficou montado (chegou pela rede). */
+function parseNetSteed(raw: unknown): { steed?: NpcSteed } {
+  const s = raw as Partial<NpcSteed> | null
+  if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !s.id) return {}
+  const a = s.appearance as Appearance | undefined
+  if (!a || a.version !== 2 || typeof a.slots !== 'object') return {}
+  return { steed: { id: s.id.slice(0, 80), name: typeof s.name === 'string' ? s.name.slice(0, 60) : 'Montaria', role: typeof s.role === 'string' ? s.role.slice(0, 60) : '', appearance: a } }
 }
 
 /** Dados de um NPC que chegou pela rede (aparência conferida como a de um boneco). */

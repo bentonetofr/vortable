@@ -9,6 +9,7 @@ import Phaser from 'phaser'
 import { buildCharacter } from '../character/compose'
 import type { ZoneNpc } from '../types'
 import { BLOB } from './lighting'
+import { mountSpec, riderDepthOffset, riderLift } from './mount'
 
 /** Até que distância (px) o nome aparece. */
 const NAME_RANGE = 96
@@ -20,8 +21,16 @@ interface Item {
   sprite: Phaser.GameObjects.Sprite | null
   shadow: Phaser.GameObjects.Image | null
   label: Phaser.GameObjects.Text | null
+  /** Montado: o cavaleiro (pose parada) por cima do animal; `sprite` passa a ser o animal. */
+  rider: Phaser.GameObjects.Sprite | null
   building: boolean
 }
+
+/** Chaves das texturas do animal e do cavaleiro de um NPC montado. */
+const steedKey = (it: Item) => `${it.texKey}:steed`
+const rideKey = (it: Item) => `${it.texKey}:ride`
+/** A chave do desenho que o sprite principal usa agora (o animal, se o NPC está montado). */
+const bodyKey = (it: Item) => (it.npc.steed ? steedKey(it) : it.texKey)
 
 export class NpcLayer {
   private items = new Map<string, Item>()
@@ -55,10 +64,10 @@ export class NpcLayer {
     const ids = new Set(npcs.map((n) => n.id))
     for (const [id, it] of this.items) if (!ids.has(id)) { this.drop(it); this.items.delete(id) }
     for (const npc of npcs) {
-      const sig = JSON.stringify(npc.appearance)
+      const sig = JSON.stringify([npc.appearance, npc.steed ?? null])
       let it = this.items.get(npc.id)
       if (!it) {
-        it = { npc, sig: '', texKey: `char:npc:${npc.id}`, sprite: null, shadow: null, label: null, building: false }
+        it = { npc, sig: '', texKey: `char:npc:${npc.id}`, sprite: null, shadow: null, label: null, rider: null, building: false }
         this.items.set(npc.id, it)
       }
       it.npc = npc
@@ -69,8 +78,14 @@ export class NpcLayer {
 
   private async build(it: Item, sig: string) {
     it.building = true
+    const steed = it.npc.steed
     try {
-      await buildCharacter(this.scene, it.texKey, this.assetBase, it.npc.appearance)
+      if (steed) {
+        await buildCharacter(this.scene, steedKey(it), this.assetBase, steed.appearance)
+        await buildCharacter(this.scene, rideKey(it), this.assetBase, { ...it.npc.appearance, pose: 'riding' })
+      } else {
+        await buildCharacter(this.scene, it.texKey, this.assetBase, it.npc.appearance)
+      }
     } catch (err) {
       console.error('[vortable] NPC não carregou', err)
       it.building = false
@@ -81,19 +96,27 @@ export class NpcLayer {
     // a cena pode ter acabado (troca de zona) ou o NPC sido removido durante o carregamento
     if (!this.scene.sys.isActive() || this.items.get(it.npc.id) !== it) return
     it.sig = sig
+    if (!steed) { it.rider?.destroy(); it.rider = null }
     if (!it.sprite) {
-      it.sprite = this.scene.add.sprite(0, 0, `${it.texKey}:idle`, 0).setOrigin(0.5, 62 / 64)
+      it.sprite = this.scene.add.sprite(0, 0, `${bodyKey(it)}:idle`, 0).setOrigin(0.5, 62 / 64)
       it.shadow = this.scene.add.image(0, 0, BLOB).setScale(0.75, 0.6).setAlpha(0.32)
       it.label = this.scene.add.text(0, 0, it.npc.name, {
         fontFamily: 'system-ui', fontSize: '9px', color: '#ffe9c2', stroke: '#000', strokeThickness: 3,
       }).setOrigin(0.5, 1).setResolution(4).setVisible(false)
     }
     // aparência nova: a textura de mesmo nome foi refeita, o sprite precisa apontar pra ela de novo
-    else it.sprite.setTexture(`${it.texKey}:idle`, 0)
-    const hs = it.npc.appearance.height ?? 1
+    else it.sprite.setTexture(`${bodyKey(it)}:idle`, 0)
+    if (steed) {
+      if (!it.rider) it.rider = this.scene.add.sprite(0, 0, `${rideKey(it)}:idle`, 0).setOrigin(0.5, 62 / 64)
+      else it.rider.setTexture(`${rideKey(it)}:idle`, 0)
+    }
+    const spec = steed ? mountSpec(steed.appearance) : null
+    const hs = spec ? spec.scale : it.npc.appearance.height ?? 1
     it.sprite.setScale(hs)
-    it.shadow?.setScale(0.75 * hs, 0.6 * hs)
-    it.sprite.anims.play(`${it.texKey}:idle:${it.npc.dir}`, true)
+    it.rider?.setScale(it.npc.appearance.height ?? 1)
+    if (spec) it.shadow?.setScale(spec.blob[0], spec.blob[1])
+    else it.shadow?.setScale(0.75 * hs, 0.6 * hs)
+    it.sprite.anims.play(`${bodyKey(it)}:idle:${it.npc.dir}`, true)
     this.place(it)
   }
 
@@ -105,12 +128,19 @@ export class NpcLayer {
     shadow.setVisible(!gone)
     sprite.setPosition(npc.x, npc.y).setDepth(npc.y)
     shadow.setPosition(npc.x, npc.y - 1).setDepth(npc.y - 0.5)
-    label.setPosition(npc.x, npc.y - 66 * (npc.appearance.height ?? 1)).setDepth(1e8)
+    const spec = npc.steed ? mountSpec(npc.steed.appearance) : null
+    const lift = spec ? riderLift(spec, npc.dir) : 0
+    label.setPosition(npc.x, npc.y - 66 * (npc.appearance.height ?? 1) - lift).setDepth(1e8)
+    if (it.rider) {
+      it.rider.setVisible(!gone).setPosition(npc.x, npc.y - lift).setDepth(npc.y + riderDepthOffset(npc.dir))
+      const rkey = `${rideKey(it)}:idle:${npc.dir}`
+      if (it.rider.anims.currentAnim?.key !== rkey && this.scene.anims.exists(rkey)) it.rider.anims.play(rkey, true)
+    }
     if (label.text !== npc.name) label.setText(npc.name)
     // sem nome em cima da cabeça, a não ser que o mestre ligue (ZoneNpc.showName)
     if (!npc.showName || gone) label.setVisible(false)
     else if (this.names === 'always') label.setVisible(true)
-    const key = `${it.texKey}:idle:${npc.dir}`
+    const key = `${bodyKey(it)}:idle:${npc.dir}`
     if (sprite.anims.currentAnim?.key !== key && this.scene.anims.exists(key)) sprite.anims.play(key, true)
   }
 
@@ -139,7 +169,8 @@ export class NpcLayer {
     it.sprite?.destroy()
     it.shadow?.destroy()
     it.label?.destroy()
-    it.sprite = it.shadow = it.label = null
+    it.rider?.destroy()
+    it.sprite = it.shadow = it.label = it.rider = null
   }
 
   destroy() {

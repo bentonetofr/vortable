@@ -14,7 +14,7 @@ import { EditorScene } from './editor/EditorScene'
 import { EditorState } from './editor/EditorState'
 import { EditorUI, type EditorControls } from './editor/EditorUI'
 import { LocalWorldStorage, type WorldStorage } from './storage'
-import { newZone, type Appearance, type CharacterSave, type Dir, type WorldSky, type ZoneData, type ZoneNpc, type SpecialNpc } from './types'
+import { newZone, type Appearance, type CharacterSave, type Dir, type NpcSteed, type WorldSky, type ZoneData, type ZoneNpc, type SpecialNpc } from './types'
 import { setObjectCatalog, type ObjectCatalog } from './assets/objects'
 import { registerObjectArt } from './world/objects'
 import { daylight, formatHour, hourToCycle, skyOf, worldHour } from './world/daylight'
@@ -208,6 +208,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     watch: mode === 'watch',
     listen: opts.listen,
     audioOn: () => watchListening,
+    onNpcRestore: (zone, npc) => { void persistNpcRestore(zone, npc).catch((err) => console.error('[vortable] não deu pra guardar o animal do NPC', err)) },
     onNpcTransfer: (t) => {
       // a sala vê o NPC sair de uma zona e entrar na outra; o ajuste fica guardado nas duas
       hub?.moveNpc({
@@ -351,11 +352,26 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
   }
 
   /** Guarda o ponto onde o mestre largou o NPC (relê a zona do banco, pra não passar por cima de edições). */
-  const persistNpc = async (r: { id: string; zone: string; x: number; y: number; dir: Dir }) => {
+  const persistNpc = async (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed }) => {
     const z = await storage.load(r.zone)
     const n = z?.npcs?.find((x) => x.id === r.id)
     if (!z || !n) return
     n.x = r.x; n.y = r.y; n.dir = r.dir
+    // montado: o animal vira parte do NPC (sai da lista); a pé: sem animal
+    if (r.steed) {
+      n.steed = r.steed
+      z.npcs = (z.npcs ?? []).filter((x) => x.id !== r.steed!.id)
+    } else delete n.steed
+    await storage.save(z)
+  }
+
+  /** O cavaleiro desceu de um animal que estava guardado nele: o animal volta pra lista de NPCs da zona. */
+  const persistNpcRestore = async (zone: string, npc: ZoneNpc) => {
+    const z = await storage.load(zone)
+    if (!z) return
+    z.npcs = [...(z.npcs ?? []).filter((x) => x.id !== npc.id), { ...npc }]
+    const rider = z.npcs.find((x) => x.steed?.id === npc.id)
+    if (rider) delete rider.steed
     await storage.save(z)
   }
 

@@ -8,7 +8,7 @@
 
 import { WEATHERS } from './world/weather'
 import { parseCharacter } from './character/storage'
-import { DAY_MINUTES, LIGHT_RADIUS_MAX, LIGHT_RADIUS_MIN, TILE, ZONE_MAX, ZONE_MIN, Z_MAX, newId, type Portal, type WorldData, type WorldSky, type ZoneData, type ZoneLight, type ZoneLighting, type ZoneNpc, type ZoneSound } from './types'
+import { DAY_MINUTES, LIGHT_RADIUS_MAX, LIGHT_RADIUS_MIN, TILE, ZONE_MAX, ZONE_MIN, Z_MAX, newId, type NpcSteed, type Portal, type WorldData, type WorldSky, type ZoneData, type ZoneLight, type ZoneLighting, type ZoneNpc, type ZoneSound } from './types'
 
 export interface ZoneSummary {
   id: string
@@ -210,9 +210,19 @@ function parseNpcs(list: unknown[], W: number, H: number): ZoneNpc[] {
       dir: n.dir === 'up' || n.dir === 'left' || n.dir === 'right' ? n.dir : 'down',
       ...(n.showName === true ? { showName: true } : {}),
       ...(typeof n.sheet === 'string' && n.sheet ? { sheet: n.sheet.slice(0, 120) } : {}),
+      ...parseSteed(n.steed),
     })
   }
   return out
+}
+
+/** O animal em que o NPC está montado (aparência conferida como a de um boneco). */
+function parseSteed(raw: unknown): { steed?: NpcSteed } {
+  const s = raw as Partial<NpcSteed> | null
+  if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !s.id) return {}
+  const parsed = parseCharacter({ id: 'x', name: s.name, appearance: s.appearance })
+  if (!parsed) return {}
+  return { steed: { id: s.id.slice(0, 60), name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : 'Montaria', role: typeof s.role === 'string' ? s.role.slice(0, 60) : '', appearance: parsed.appearance } }
 }
 
 const COLOR = /^#[0-9a-f]{6}$/i

@@ -23,7 +23,7 @@ import type { NetHub } from '../net/hub'
 import { BLOB, Lighting } from '../world/lighting'
 import { ZoneAudio } from '../audio/ZoneAudio'
 import { AudioEngine, readPrefs, writePrefs } from '../audio/engine'
-import { DAY_MINUTES, TILE, type Appearance, type Dir, type Portal, type WorldSky, type ZoneData, type ZoneNpc } from '../types'
+import { DAY_MINUTES, TILE, type Appearance, type Dir, type NpcSteed, type Portal, type WorldSky, type ZoneData, type ZoneNpc } from '../types'
 
 export interface WorldSceneData {
   zone: ZoneData
@@ -69,6 +69,8 @@ export interface WorldSceneData {
   carryForm?: NpcForm
   /** O NPC controlado trocou de zona: avisa a sala e guarda a mudança (sai de uma zona, entra na outra). */
   onNpcTransfer?: (t: { npc: ZoneNpc; from: string; to: string; x: number; y: number; dir: Dir }) => void
+  /** O cavaleiro (NPC do mestre) desceu de um animal que estava guardado nele: o animal volta a ser um NPC da zona (guarda). */
+  onNpcRestore?: (zone: string, npc: ZoneNpc) => void
 }
 
 const PLAYER_KEY = 'char:me'
@@ -120,7 +122,7 @@ export class WorldScene extends Phaser.Scene {
   /** O aviso "Montar" em cima do cavalo (clicável), no mundo: aparece mesmo se o botão da tela ficar escondido. */
   private mountTip?: Phaser.GameObjects.Text
   /** O NPC que o mestre controla, montado num cavalo. */
-  private npcMount: { npc: ZoneNpc; key: string; rider: Phaser.GameObjects.Sprite } | null = null
+  private npcMount: { npc: ZoneNpc; key: string; rider: Phaser.GameObjects.Sprite; /** O animal estava guardado no NPC (não era um NPC da zona): ao descer, volta a ser um e é gravado. */ stored?: boolean } | null = null
   /** Na garupa do cavalo de outro jogador: o cavalo (id e desenho), o cavaleiro parado e há quanto tempo o condutor sumiu. */
   private pillion: { npc: string; horse: Appearance; rider: Phaser.GameObjects.Sprite; lost: number } | null = null
   /** O NPC que o mestre controla, na garupa do cavalo de outro. */
@@ -758,6 +760,11 @@ export class WorldScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => window.removeEventListener('keydown', this.npcNoScroll))
     this.cfg.hub?.hostNpc({ id, name: npc.name, appearance: npc.appearance, showName: !!npc.showName })
     this.syncHiddenNpcs()
+    // o NPC estava parado montado num animal: continua montado (e o animal volta a ser dele)
+    const steed = npc.steed
+    if (steed && this.npcCtl?.id === id) {
+      await this.mountNpcOn(this.npcCtl, { id: steed.id, name: steed.name, role: steed.role, appearance: steed.appearance, x: npc.x, y: npc.y, dir: npc.dir }, true)
+    }
     return true
   }
 
@@ -765,15 +772,18 @@ export class WorldScene extends Phaser.Scene {
    * Solta o NPC: ele fica onde está. Todos atualizam na hora; `persist` guarda o ponto na zona
    * (pra quem entrar depois) e roda em segundo plano.
    */
-  async releaseNpc(persist?: (r: { id: string; zone: string; x: number; y: number; dir: Dir }) => Promise<void>) {
+  async releaseNpc(persist?: (r: { id: string; zone: string; x: number; y: number; dir: Dir; steed?: NpcSteed }) => Promise<void>) {
     const ctl = this.npcCtl
     if (!ctl) return
-    if (this.npcMount) this.dismountNpc()
     if (this.npcPillion) this.dismountNpcPillion()
+    // montado num animal: soltar o NPC não desmonta, o NPC e o animal ficam parados juntos no mesmo ponto
+    const mnt = this.npcMount
+    const steed: NpcSteed | undefined = mnt ? { id: mnt.npc.id, name: mnt.npc.name, role: mnt.npc.role, appearance: mnt.npc.appearance } : undefined
+    if (mnt) { mnt.rider.destroy(); this.npcMount = null }
     this.npcCtl = null
     window.removeEventListener('keydown', this.npcNoScroll)
     const s = ctl.player.sprite
-    const r = { id: ctl.id, zone: this.cfg.zone.id, x: Math.round(s.x), y: Math.round(s.y), dir: ctl.player.facing }
+    const r = { id: ctl.id, zone: this.cfg.zone.id, x: Math.round(s.x), y: Math.round(s.y), dir: ctl.player.facing, ...(steed ? { steed } : {}) }
     s.destroy()
     ctl.blob.destroy()
     const hub = this.cfg.hub
@@ -781,6 +791,7 @@ export class WorldScene extends Phaser.Scene {
     this.syncHiddenNpcs()
     hub?.moveNpc(r)
     hub?.unhostNpc(NPC_PEER + r.id)
+    this.showMountUi(null, null)
     try { await persist?.(r) } catch (err) { console.error('[vortable] não deu pra guardar o ponto do NPC', err) }
   }
 
@@ -819,7 +830,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** O NPC parado passa pra este ponto (e o "calço" dele junto). */
-  private applyNpcMove(m: { id: string; x: number; y: number; dir: Dir; npc?: { name: string; role: string; appearance: Appearance; showName: boolean } }) {
+  private applyNpcMove(m: { id: string; x: number; y: number; dir: Dir; npc?: { name: string; role: string; appearance: Appearance; showName: boolean }; steed?: NpcSteed }) {
     let npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === m.id)
     if (!npc && m.npc) {
       // chegou de outra zona: entra na lista desta (e ganha o "calço")
@@ -831,6 +842,8 @@ export class WorldScene extends Phaser.Scene {
     npc.x = m.x
     npc.y = m.y
     npc.dir = m.dir
+    // ficou montado num animal (ele sai da lista de NPCs e passa a ser do cavaleiro); sem `steed`, está a pé
+    if (m.steed) { npc.steed = m.steed; this.removeNpc(m.steed.id) } else delete npc.steed
     this.npcs?.set(this.cfg.zone.npcs ?? [])
     const block = this.npcSolids.get(m.id)
     if (block) {
@@ -855,7 +868,7 @@ export class WorldScene extends Phaser.Scene {
     this.npcs?.set(zone.npcs)
     const block = this.npcSolids.get(id)
     if (block) { block.destroy(); this.npcSolids.delete(id) }
-    this.hiddenNpcs = ''
+    this.hiddenNpcs = ' '            // força a próxima sincronização (a lista vazia também é uma chave válida: '')
   }
 
   /** O NPC controlado pisou numa saída: leva ele e a câmera pra zona de destino, e segue controlado lá. */
@@ -1193,7 +1206,7 @@ export class WorldScene extends Phaser.Scene {
     if (ridden) await this.mountNpcPillion(ctl, ridden)
   }
 
-  private async mountNpcOn(ctl: NonNullable<WorldScene['npcCtl']>, horse: ZoneNpc) {
+  private async mountNpcOn(ctl: NonNullable<WorldScene['npcCtl']>, horse: ZoneNpc, stored = false) {
     const npc = (this.cfg.zone.npcs ?? []).find((n) => n.id === ctl.id)
     if (!npc) return
     this.mounting = true
@@ -1209,7 +1222,7 @@ export class WorldScene extends Phaser.Scene {
     this.mounting = false
     if (!this.sys.isActive() || this.npcCtl !== ctl || this.npcMount) return
     const rider = this.add.sprite(ctl.player.sprite.x, ctl.player.sprite.y, `${NPC_RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
-    this.npcMount = { npc: horse, key, rider }
+    this.npcMount = { npc: horse, key, rider, stored }
     const spec = mountSpec(horse.appearance)
     ctl.player.setSkin(key)
     ctl.player.setHeight(spec.scale)
@@ -1238,12 +1251,18 @@ export class WorldScene extends Phaser.Scene {
     ctl.player.setFeetBox(18, 10)
     ctl.player.speedScale = 1
     ctl.blob.setScale(0.75, 0.6)
-    this.applyNpcMove({ id: m.npc.id, x: hx, y: hy, dir })
+    const payload = { name: m.npc.name, role: m.npc.role, appearance: m.npc.appearance, showName: false }
+    this.applyNpcMove({ id: m.npc.id, x: hx, y: hy, dir, npc: payload })
+    if (npc) delete npc.steed
     const step = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[dir]
     s.setPosition(hx + step[0] * 30, hy + step[1] * 30)
     this.syncHiddenNpcs()
     const hub = this.cfg.hub
-    hub?.moveNpc({ zone: this.cfg.zone.id, id: m.npc.id, x: hx, y: hy, dir })
+    hub?.moveNpc({ zone: this.cfg.zone.id, id: m.npc.id, x: hx, y: hy, dir, npc: payload })
+    if (m.stored) {
+      const restored = (this.cfg.zone.npcs ?? []).find((n) => n.id === m.npc.id)
+      if (restored) this.cfg.onNpcRestore?.(this.cfg.zone.id, restored)
+    }
     if (npc) hub?.hostNpc({ id: ctl.id, name: npc.name, appearance: npc.appearance, showName: !!npc.showName })
   }
 
