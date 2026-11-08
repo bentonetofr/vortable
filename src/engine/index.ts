@@ -22,7 +22,7 @@ import { DAY_MINUTES } from './types'
 import { AudioEngine, setAudioBase } from './audio/engine'
 import { readPrefs, writePrefs } from './audio/prefs'
 import type { Surface } from './audio/steps'
-import { NetHub, type LiveSound, type NetLink } from './net/hub'
+import { NetHub, type LiveSound, type NetLink, type NetNpcMove } from './net/hub'
 
 import { CreatorUI } from './character/CreatorUI'
 import type { CharacterSetting } from './character/setting'
@@ -48,6 +48,26 @@ export type { NetLink, NetMsg, NetHello, NetState, NetAnim, NetEnv, NetReact } f
 export { formatHour, worldHour, daylight }
 export { WEATHERS, WEATHER_ORDER } from './world/weather'
 export { WIND_LEVELS, DEFAULT_WIND } from './world/wind'
+
+/**
+ * Gravações de posição de NPC ainda em andamento (soltar um NPC, parar de seguir, atravessar uma saída…). Sair do Vortable e voltar
+ * remonta o jogo na hora, e ele lê a zona do banco: se a gravação ainda não terminou, os NPCs voltariam pro lugar antigo.
+ * Por isso quem abre o jogo espera estas gravações acabarem antes de ler (ver `playStart`).
+ */
+const pendingWrites = new Set<Promise<unknown>>()
+
+/** Avisa o motor de uma gravação em andamento: o próximo jogo que abrir espera ela terminar antes de ler as zonas. */
+export function holdLoads<T>(p: Promise<T>): Promise<T> {
+  pendingWrites.add(p)
+  const done = () => { pendingWrites.delete(p) }
+  p.then(done, done)
+  return p
+}
+
+const settleWrites = async () => {
+  // gravações novas podem entrar enquanto espera
+  for (let i = 0; i < 5 && pendingWrites.size; i++) await Promise.allSettled([...pendingWrites])
+}
 
 export interface VortableOptions {
   /** play: jogar · edit: editor · watch: câmera livre do mestre (sem boneco; precisa de `net`). */
@@ -208,14 +228,15 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     watch: mode === 'watch',
     listen: opts.listen,
     audioOn: () => watchListening,
-    onNpcRestore: (zone, npc) => { void persistNpcRestore(zone, npc).catch((err) => console.error('[vortable] não deu pra guardar o animal do NPC', err)) },
+    onNpcMoved: (m) => { holdLoads(persistNpcMove(m)).catch((err) => console.error('[vortable] não deu pra guardar o ponto do NPC', err)) },
+    onNpcRestore: (zone, npc) => { void holdLoads(persistNpcRestore(zone, npc).catch((err) => console.error('[vortable] não deu pra guardar o animal do NPC', err))) },
     onNpcTransfer: (t) => {
       // a sala vê o NPC sair de uma zona e entrar na outra; o ajuste fica guardado nas duas
       hub?.moveNpc({
         zone: t.to, from: t.from, id: t.npc.id, x: t.x, y: t.y, dir: t.dir,
         npc: { name: t.npc.name, role: t.npc.role, appearance: t.npc.appearance, showName: !!t.npc.showName },
       })
-      void persistNpcTransfer(t).catch((err) => console.error('[vortable] não deu pra guardar a mudança de zona do NPC', err))
+      transferQueue = holdLoads(transferQueue.then(() => persistNpcTransfer(t)).catch((err) => console.error('[vortable] não deu pra guardar a mudança de zona do NPC', err)))
     },
   })
 
@@ -285,6 +306,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
   async function playStart(): Promise<{ zone: ZoneData; sky: WorldSky; start?: { x: number; y: number; dir: Dir } }> {
     let sky = skyOf(null)
     try {
+      await settleWrites()
       const world = await storage.loadWorld()
       sky = skyOf(world)
       // voltando de onde parou: a mesma zona, no mesmo ponto (se a zona ainda existe)
@@ -327,7 +349,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
       ui!.assetsReady()
     } else {
       const { zone, sky, start } = await playStart()
-      game.scene.start('world', worldData(zone, (id) => storage.load(id), sky, 0, start))
+      game.scene.start('world', worldData(zone, async (id) => { await settleWrites(); return storage.load(id) }, sky, 0, start))
     }
   }), true)
 
@@ -338,6 +360,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
   const editor = () => (game.scene.isActive('editor') ? (game.scene.getScene('editor') as EditorScene) : null)
 
   /** O NPC mudou de zona: sai da lista de uma e entra na da outra (relê as duas do banco). */
+  let transferQueue: Promise<void> = Promise.resolve()
   const persistNpcTransfer = async (t: { npc: ZoneNpc; from: string; to: string; x: number; y: number; dir: Dir }) => {
     const [a, b] = await Promise.all([storage.load(t.from), storage.load(t.to)])
     if (a) {
@@ -365,6 +388,33 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     await storage.save(z)
   }
 
+  /** Alguém moveu um NPC (um cavalo largado por um jogador, por exemplo): o mestre grava o ponto (ou a mudança de zona) na zona. */
+  const persistNpcMove = async (m: NetNpcMove) => {
+    if (m.from && m.from !== m.zone) {
+      if (!m.npc) return
+      const npc: ZoneNpc = { id: m.id, name: m.npc.name, role: m.npc.role, appearance: m.npc.appearance, x: m.x, y: m.y, dir: m.dir, ...(m.npc.showName ? { showName: true } : {}) }
+      transferQueue = holdLoads(transferQueue.then(() => persistNpcTransfer({ npc, from: m.from!, to: m.zone, x: m.x, y: m.y, dir: m.dir })).catch(() => {}))
+      return
+    }
+    const z = await storage.load(m.zone)
+    if (!z) return
+    let n = z.npcs?.find((x) => x.id === m.id)
+    if (!n && m.npc) {
+      n = { id: m.id, name: m.npc.name, role: m.npc.role, appearance: m.npc.appearance, x: m.x, y: m.y, dir: m.dir, ...(m.npc.showName ? { showName: true } : {}) }
+      ;(z.npcs ??= []).push(n)
+    }
+    if (!n) return
+    n.x = m.x; n.y = m.y; n.dir = m.dir
+    if (m.steed) {
+      n.steed = m.steed
+      z.npcs = (z.npcs ?? []).filter((x) => x.id !== m.steed!.id)
+    } else delete n.steed
+    await storage.save(z)
+  }
+
+  /** `persistNpc` registrado como gravação em andamento (quem abrir o jogo depois espera ela). */
+  const holdPersist: typeof persistNpc = (r) => holdLoads(persistNpc(r))
+
   /** O cavaleiro desceu de um animal que estava guardado nele: o animal volta pra lista de NPCs da zona. */
   const persistNpcRestore = async (zone: string, npc: ZoneNpc) => {
     const z = await storage.load(zone)
@@ -377,13 +427,13 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
 
   const watch: WatchControls | undefined = mode === 'watch'
     ? {
-      setZone: async (id) => { await world()?.releaseNpc(persistNpc); await world()?.watchZone(id) },
+      setZone: async (id) => { await world()?.releaseNpc(holdPersist); await world()?.watchZone(id) },
       npcs: () => world()?.watchNpcs() ?? [],
       controllingNpc: () => world()?.controllingNpc() ?? null,
       controlNpc: async (id) => (await world()?.controlNpc(id)) ?? false,
       npcForm: () => world()?.controllingForm() ?? null,
       transformNpc: async (form) => { await world()?.transformNpc(form) },
-      releaseNpc: async () => { await world()?.releaseNpc(persistNpc) },
+      releaseNpc: async () => { await world()?.releaseNpc(holdPersist) },
       fit: () => world()?.watchFit(),
       zoomBy: (f) => world()?.watchZoom(f),
       focus: (x, y) => world()?.watchFocus(x, y),
@@ -462,7 +512,7 @@ export function mountVortable(parent: HTMLElement, opts: VortableOptions): Vorta
     },
     destroy() {
       // NPC controlado: fica onde está (o ponto é guardado em segundo plano)
-      if (mode === 'watch') void world()?.releaseNpc(persistNpc)
+      if (mode === 'watch') void world()?.releaseNpc(holdPersist)
       hub?.leave()
       ui?.destroy()
       game.destroy(true)

@@ -13,7 +13,7 @@ import { Occluders, addObjectSolids, createObjectSprite } from '../world/objects
 import { FenceLayer, fenceSolids } from '../world/fences'
 import { Player, isTyping } from '../world/Player'
 import { Remotes } from '../net/remotes'
-import { NPC_PEER, type NetMount, type NpcForm } from '../net/hub'
+import { NPC_PEER, type NetMount, type NetNpcMove, type NpcForm } from '../net/hub'
 import { pillionOffset } from '../net/remotes'
 import { MOUNT_RANGE, MountButton, mountSpec, nearestHorse, riderDepthOffset, riderLift } from '../world/mount'
 import { CINEMA_WIDE, HI_SCALE, baseKey, hiResFront } from '../world/cinema'
@@ -65,12 +65,16 @@ export interface WorldSceneData {
   audioOn?: () => boolean
   /** Câmera do mestre: id do NPC que atravessou uma saída e continua controlado na zona nova. */
   carryNpc?: string
+  /** O animal (id de um NPC da zona nova) que o cavaleiro leva consigo pela saída: ele monta nele de novo ao chegar. */
+  carryMount?: string
   /** Forma do NPC que atravessou a saída (continua rato se era rato). */
   carryForm?: NpcForm
   /** O NPC controlado trocou de zona: avisa a sala e guarda a mudança (sai de uma zona, entra na outra). */
   onNpcTransfer?: (t: { npc: ZoneNpc; from: string; to: string; x: number; y: number; dir: Dir }) => void
   /** O cavaleiro (NPC do mestre) desceu de um animal que estava guardado nele: o animal volta a ser um NPC da zona (guarda). */
   onNpcRestore?: (zone: string, npc: ZoneNpc) => void
+  /** Câmera do mestre: um NPC mudou de lugar por obra de outra pessoa (um cavalo que o jogador largou, por exemplo): o mestre grava o ponto na zona. */
+  onNpcMoved?: (m: NetNpcMove) => void
 }
 
 const PLAYER_KEY = 'char:me'
@@ -217,6 +221,7 @@ export class WorldScene extends Phaser.Scene {
       const off = this.cfg.hub.onNpcMove((m) => {
         if (m.from === zone.id && m.zone !== zone.id) this.removeNpc(m.id)
         if (m.zone === zone.id) this.applyNpcMove(m)
+        if (this.cfg.watch && (m.zone === zone.id || m.from === zone.id)) this.cfg.onNpcMoved?.(m)
       })
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, off)
     }
@@ -228,10 +233,18 @@ export class WorldScene extends Phaser.Scene {
     if (this.cfg.watch) {
       this.startWatch(zone, W, H)
       // o NPC que o mestre controlava atravessou uma saída: continua controlado aqui
-      const carry = this.cfg.carryNpc, form = this.cfg.carryForm
+      const carry = this.cfg.carryNpc, form = this.cfg.carryForm, carriedSteed = this.cfg.carryMount
       this.cfg.carryNpc = undefined
       this.cfg.carryForm = undefined
-      if (carry) void this.controlNpc(carry).then(() => form && this.transformNpc(form))
+      this.cfg.carryMount = undefined
+      if (carry) {
+        void this.controlNpc(carry).then(async () => {
+          if (form) { await this.transformNpc(form); return }
+          // veio montado por uma saída: monta no animal, que chegou junto
+          const horse = carriedSteed ? (zone.npcs ?? []).find((n) => n.id === carriedSteed) : undefined
+          if (horse && this.npcCtl?.id === carry) await this.mountNpcOn(this.npcCtl, horse)
+        })
+      }
       return
     }
 
@@ -258,6 +271,11 @@ export class WorldScene extends Phaser.Scene {
     cam.centerOn(at.x, at.y)
     // sombra macia sob os pés (o boneco LPC não tem) + a sombra comprida do sol
     this.blob = this.add.image(at.x, at.y, BLOB).setScale(0.75, 0.6).setAlpha(0.32)
+    // veio montado por uma saída: monta no animal, que chegou junto
+    const carried = this.cfg.carryMount
+    this.cfg.carryMount = undefined
+    const steed = carried ? (zone.npcs ?? []).find((n) => n.id === carried) : undefined
+    if (steed) void this.mountOn(steed)
     const sprite = this.player.sprite
     lighting.extraCasters = () => [
       { key: sprite.texture.key, frame: sprite.frame.name, x: sprite.x, y: sprite.y, originY: sprite.originY },
@@ -659,8 +677,7 @@ export class WorldScene extends Phaser.Scene {
         const portal = this.portalUnder(ctl.player.foot)
         if (!portal) this.armed = true
         else if (this.armed && portal.to) {
-          if (this.npcMount) this.dismountNpc()          // a saída não leva o cavalo
-          if (this.npcPillion) this.dismountNpcPillion()
+          if (this.npcPillion) this.dismountNpcPillion()   // o animal vai junto com quem o conduz
           void this.travelNpc(portal)
         }
       }
@@ -677,8 +694,7 @@ export class WorldScene extends Phaser.Scene {
     const portal = this.portalUnder(player.foot)
     if (!portal) this.armed = true
     else if (this.armed && portal.to) {
-      if (this.mount) this.dismount()          // a saída não leva o cavalo: desce antes de passar
-      if (this.pillion) this.dismountPillion()
+      if (this.pillion) this.dismountPillion()   // quem vai na garupa desce; quem conduz leva o animal junto
       this.travel(portal)
     }
   }
@@ -868,7 +884,7 @@ export class WorldScene extends Phaser.Scene {
     this.npcs?.set(zone.npcs)
     const block = this.npcSolids.get(id)
     if (block) { block.destroy(); this.npcSolids.delete(id) }
-    this.hiddenNpcs = ' '            // força a próxima sincronização (a lista vazia também é uma chave válida: '')
+    this.hiddenNpcs = '#'            // força a próxima sincronização (a lista vazia também é uma chave válida: '')
   }
 
   /** O NPC controlado pisou numa saída: leva ele e a câmera pra zona de destino, e segue controlado lá. */
@@ -895,7 +911,18 @@ export class WorldScene extends Phaser.Scene {
     const moved: ZoneNpc = { ...npc, x: Math.round(at.x), y: Math.round(at.y), dir }
     ;(zone.npcs ??= []).push(moved)
     this.cfg.onNpcTransfer?.({ npc: moved, from: this.cfg.zone.id, to: zone.id, x: moved.x, y: moved.y, dir })
-    this.scene.restart({ ...this.cfg, zone, arrival: undefined, at: undefined, carryNpc: ctl.id, carryForm: ctl.form ?? undefined, notice: undefined } satisfies WorldSceneData)
+    // montado: o animal atravessa junto
+    let carryMount: string | undefined
+    const m = this.npcMount
+    if (m) {
+      const horse: ZoneNpc = { ...m.npc, x: moved.x, y: moved.y, dir }
+      zone.npcs = [...(zone.npcs ?? []).filter((n) => n.id !== horse.id), horse]
+      this.cfg.onNpcTransfer?.({ npc: horse, from: this.cfg.zone.id, to: zone.id, x: horse.x, y: horse.y, dir })
+      m.rider.destroy()
+      this.npcMount = null
+      carryMount = horse.id
+    }
+    this.scene.restart({ ...this.cfg, zone, arrival: undefined, at: undefined, carryNpc: ctl.id, carryForm: ctl.form ?? undefined, carryMount, notice: undefined } satisfies WorldSceneData)
   }
 
   /** Quem está sendo controlado pelo mestre some do lugar parado (e o "calço" dele deixa de barrar). */
@@ -955,7 +982,20 @@ export class WorldScene extends Phaser.Scene {
       this.armed = false
       return
     }
-    this.scene.restart({ ...this.cfg, zone, arrival: { portal: to.portal, dir: player.facing }, at: undefined, notice: undefined } satisfies WorldSceneData)
+    // montado: o animal atravessa junto (sai da lista de NPCs desta zona e entra na da outra) e o cavaleiro monta de novo ao chegar
+    let carryMount: string | undefined
+    const m = this.mount
+    if (m) {
+      const door = zone.portals.find((p) => p.id === to.portal)
+      const at = door ? { x: door.x + door.w / 2, y: door.y + door.h / 2 + 5 } : zone.spawn
+      const moved: ZoneNpc = { ...m.npc, x: Math.round(at.x), y: Math.round(at.y), dir: player.facing }
+      zone.npcs = [...(zone.npcs ?? []).filter((n) => n.id !== moved.id), moved]
+      this.cfg.onNpcTransfer?.({ npc: moved, from: this.cfg.zone.id, to: zone.id, x: moved.x, y: moved.y, dir: moved.dir })
+      m.rider.destroy()
+      this.mount = null
+      carryMount = moved.id
+    }
+    this.scene.restart({ ...this.cfg, zone, arrival: { portal: to.portal, dir: player.facing }, at: undefined, carryMount, notice: undefined } satisfies WorldSceneData)
   }
 
   // ── Montaria ───────────────────────────────────────────
