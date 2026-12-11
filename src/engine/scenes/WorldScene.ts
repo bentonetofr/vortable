@@ -286,7 +286,8 @@ export class WorldScene extends Phaser.Scene {
     const hub = this.cfg.hub
     if (hub) {
       this.remotes = new Remotes(this, hub, assetBase, zone.id, (id) => this.localDriverInfo(id))
-      hub.announce(this.cfg.appearance)
+      // veio montado (saída de zona ou o mestre salvou a zona): já se anuncia em cima do animal, sem piscar a pé
+      hub.announce(this.cfg.appearance, steed ? { appearance: steed.appearance, npc: steed.id } : undefined)
       const off = hub.onTeleport((m) => void this.teleportTo(m.zone, m.x, m.y))
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, off)
     }
@@ -559,8 +560,21 @@ export class WorldScene extends Phaser.Scene {
     const fresh = await this.cfg.loadZone(this.cfg.zone.id).catch(() => null)
     if (!fresh || !this.sys.isActive()) { this.reloading = false; return }
     const s = this.player?.sprite
+    // montado: o cavalo continua com o cavaleiro depois de recarregar (senão ele cai e o cavalo volta pro ponto antigo da zona)
+    let carryMount: string | undefined
+    const m = this.mount
+    if (m && s && this.player) {
+      const here = (fresh.npcs ?? []).find((n) => n.id === m.npc.id)
+      if (here) {
+        const moved: ZoneNpc = { ...here, x: Math.round(s.x), y: Math.round(s.y), dir: this.player.facing }
+        fresh.npcs = [...(fresh.npcs ?? []).filter((n) => n.id !== moved.id), moved]
+        m.rider.destroy()
+        this.mount = null
+        carryMount = moved.id
+      }
+    }
     this.scene.restart({
-      ...this.cfg, zone: fresh, arrival: undefined, at: s ? { x: s.x, y: s.y } : undefined,
+      ...this.cfg, zone: fresh, arrival: undefined, at: s ? { x: s.x, y: s.y } : undefined, carryMount,
       notice: this.cfg.watch ? undefined : 'O mestre atualizou o mapa.',
     } satisfies WorldSceneData)
   }
@@ -1063,6 +1077,11 @@ export class WorldScene extends Phaser.Scene {
     }
     this.mounting = false
     if (!this.sys.isActive() || this.player !== player || this.mount) return
+    // outra pessoa pode ter montado neste animal enquanto o desenho carregava: quem chegou primeiro fica com ele
+    if (this.busyNpcIds().has(npc.id) || !(this.cfg.zone.npcs ?? []).some((n) => n.id === npc.id)) {
+      this.cfg.hub?.announce(this.cfg.appearance)
+      return
+    }
     const rider = this.add.sprite(player.sprite.x, player.sprite.y, `${RIDER_KEY}:idle`, 0).setOrigin(0.5, 62 / 64)
     this.mount = { npc, key, rider }
     // o jogador passa a ser o cavalo (mais rápido e mais comprido); o boneco dele vai por cima
